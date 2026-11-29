@@ -1,0 +1,472 @@
+from __future__ import annotations
+
+import io
+import json
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pymupdf as fitz
+from PIL import Image
+
+from vietsub_kit.models import BBoxPt, PageInfo, TextBlockRecord
+
+CLEAN_DPI = 300
+SOLID_BG_STD_THRESHOLD = 5.0
+
+
+def _load_page_analysis(ws_dir: Path, doc: fitz.Document) -> dict[int, PageInfo]:
+    analysis_path = ws_dir / "01_Page_Analysis.json"
+    pages_map: dict[int, PageInfo] = {}
+    if analysis_path.exists():
+        raw = json.loads(analysis_path.read_text(encoding="utf-8"))
+        for item in raw.get("pages", []):
+            pinfo = PageInfo.from_dict(item)
+            pages_map[pinfo.page_number] = pinfo
+
+    for idx in range(len(doc)):
+        pno = idx + 1
+        if pno not in pages_map:
+            rect = doc[idx].rect
+            pages_map[pno] = PageInfo(
+                page_number=pno,
+                width_pt=float(rect.width),
+                height_pt=float(rect.height),
+                rotation=int(doc[idx].rotation),
+                page_kind="VECTOR",
+                is_spread=rect.width > rect.height * 1.25,
+                protected_mockup_zones=[],
+            )
+    return pages_map
+
+
+def _load_blocks_by_page(ws_dir: Path) -> dict[int, list[TextBlockRecord]]:
+    boxes_path = ws_dir / "layout_boxes.json"
+    by_page: dict[int, list[TextBlockRecord]] = {}
+    if not boxes_path.exists():
+        return by_page
+    raw = json.loads(boxes_path.read_text(encoding="utf-8"))
+    for item in raw.get("blocks", []):
+        rec = TextBlockRecord.from_dict(item)
+        by_page.setdefault(rec.page_number, []).append(rec)
+    return by_page
+
+
+def _is_protected(bbox: BBoxPt, protected_zones: list[BBoxPt]) -> bool:
+    if bbox.area() <= 0.0:
+        return True
+    for pz in protected_zones:
+        if pz.contains(bbox, tolerance=2.0):
+            return True
+        if bbox.intersects(pz):
+            ix0 = max(bbox.x, pz.x)
+            iy0 = max(bbox.y, pz.y)
+            ix1 = min(bbox.x1, pz.x1)
+            iy1 = min(bbox.y1, pz.y1)
+            inter_area = max(0.0, ix1 - ix0) * max(0.0, iy1 - iy0)
+            if inter_area >= 0.30 * bbox.area():
+                return True
+    return False
+
+
+def _clip_rect_away_from_protected(
+    rect: fitz.Rect,
+    page_rect: fitz.Rect,
+    protected_zones: list[BBoxPt],
+) -> fitz.Rect | None:
+    clipped = rect & page_rect
+    if clipped.is_empty or clipped.width <= 0.5 or clipped.height <= 0.5:
+        return None
+
+    for pz in protected_zones:
+        pz_rect = fitz.Rect(pz.to_rect_tuple())
+        inter = clipped & pz_rect
+        if inter.is_empty:
+            continue
+        # Trim whichever edge has minimal intrusion so we never touch protected zones
+        candidates: list[fitz.Rect] = []
+        if pz_rect.x0 > clipped.x0:
+            candidates.append(fitz.Rect(clipped.x0, clipped.y0, pz_rect.x0 - 0.5, clipped.y1))
+        if pz_rect.x1 < clipped.x1:
+            candidates.append(fitz.Rect(pz_rect.x1 + 0.5, clipped.y0, clipped.x1, clipped.y1))
+        if pz_rect.y0 > clipped.y0:
+            candidates.append(fitz.Rect(clipped.x0, clipped.y0, clipped.x1, pz_rect.y0 - 0.5))
+        if pz_rect.y1 < clipped.y1:
+            candidates.append(fitz.Rect(clipped.x0, pz_rect.y1 + 0.5, clipped.x1, clipped.y1))
+        valid = [c for c in candidates if not c.is_empty and c.width > 1.0 and c.height > 1.0]
+        if not valid:
+            return None
+        clipped = max(valid, key=lambda r: r.width * r.height)
+
+    return clipped
+
+
+def _pixmap_to_rgb(pix: fitz.Pixmap) -> np.ndarray:
+    arr = np.frombuffer(pix.samples, dtype=np.uint8)
+    if pix.n == 1:
+        gray = arr.reshape(pix.height, pix.width)
+        return cv2.cvtColor(gray, cv2.COLOR_GRAY2RGB)
+    if pix.n >= 4:
+        rgba = arr.reshape(pix.height, pix.width, pix.n)
+        return rgba[:, :, :3].copy()
+    return arr.reshape(pix.height, pix.width, 3).copy()
+
+
+def _zero_protected_in_mask(
+    mask: np.ndarray,
+    origin_x_pt: float,
+    origin_y_pt: float,
+    scale_x: float,
+    scale_y: float,
+    protected_zones: list[BBoxPt],
+) -> None:
+    h, w = mask.shape[:2]
+    for pz in protected_zones:
+        px0 = max(0, int(np.floor((pz.x - origin_x_pt) * scale_x)) - 1)
+        py0 = max(0, int(np.floor((pz.y - origin_y_pt) * scale_y)) - 1)
+        px1 = min(w, int(np.ceil((pz.x1 - origin_x_pt) * scale_x)) + 1)
+        py1 = min(h, int(np.ceil((pz.y1 - origin_y_pt) * scale_y)) + 1)
+        if px1 > px0 and py1 > py0:
+            mask[py0:py1, px0:px1] = 0
+
+
+def _build_stroke_mask(
+    roi_rgb: np.ndarray,
+    ring_median_rgb: np.ndarray,
+    font_size_pt: float,
+    is_icon: bool = False,
+) -> np.ndarray:
+    if roi_rgb.size == 0:
+        return np.zeros(roi_rgb.shape[:2], dtype=np.uint8)
+
+    diff = np.linalg.norm(roi_rgb.astype(np.float32) - ring_median_rgb.reshape(1, 1, 3), axis=2)
+
+    if is_icon:
+        icon_mask = (diff > 12.0).astype(np.uint8) * 255
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+        return cv2.dilate(icon_mask, kernel, iterations=2)
+
+    gray = cv2.cvtColor(roi_rgb, cv2.COLOR_RGB2GRAY)
+    stroke_px = max(5, int(round(font_size_pt * (CLEAN_DPI / 72.0) * 0.48)) | 1)
+    morph_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (stroke_px, stroke_px))
+
+    # Capture both dark strokes on light texture (blackhat) and light strokes on dark art (tophat)
+    blackhat = cv2.morphologyEx(gray, cv2.MORPH_BLACKHAT, morph_kernel)
+    tophat = cv2.morphologyEx(gray, cv2.MORPH_TOPHAT, morph_kernel)
+    contrast_resp = np.maximum(blackhat, tophat)
+
+    _, morph_bin = cv2.threshold(contrast_resp, 22, 255, cv2.THRESH_BINARY)
+    color_bin = (diff > 20.0).astype(np.uint8) * 255
+    combined = cv2.bitwise_or(morph_bin, color_bin)
+
+    dil_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    return cv2.dilate(combined, dil_kernel, iterations=2)
+
+
+def _clean_residual_patch_on_vector_page(
+    page: fitz.Page,
+    target_rect: fitz.Rect,
+    protected_zones: list[BBoxPt],
+    font_size_pt: float = 10.0,
+    is_icon: bool = False,
+) -> None:
+    margin_pt = 4.0
+    clip_rect = fitz.Rect(
+        target_rect.x0 - margin_pt,
+        target_rect.y0 - margin_pt,
+        target_rect.x1 + margin_pt,
+        target_rect.y1 + margin_pt,
+    ) & page.rect
+    if clip_rect.is_empty or clip_rect.width < 1.0 or clip_rect.height < 1.0:
+        return
+
+    pix = page.get_pixmap(dpi=CLEAN_DPI, clip=clip_rect, alpha=False)
+    if pix.width < 3 or pix.height < 3:
+        return
+
+    patch_rgb = _pixmap_to_rgb(pix)
+    h, w = patch_rgb.shape[:2]
+    sx = w / clip_rect.width
+    sy = h / clip_rect.height
+
+    ix0 = max(0, min(w - 1, int(round((target_rect.x0 - clip_rect.x0) * sx))))
+    iy0 = max(0, min(h - 1, int(round((target_rect.y0 - clip_rect.y0) * sy))))
+    ix1 = max(ix0 + 1, min(w, int(round((target_rect.x1 - clip_rect.x0) * sx))))
+    iy1 = max(iy0 + 1, min(h, int(round((target_rect.y1 - clip_rect.y0) * sy))))
+
+    ring_mask = np.ones((h, w), dtype=bool)
+    ring_mask[iy0:iy1, ix0:ix1] = False
+    # Exclude protected zones from border sampling as well
+    prot_ex = np.ones((h, w), dtype=np.uint8)
+    _zero_protected_in_mask(prot_ex, clip_rect.x0, clip_rect.y0, sx, sy, protected_zones)
+    ring_mask &= prot_ex.astype(bool)
+
+    border_pixels = patch_rgb[ring_mask]
+    if border_pixels.size == 0:
+        border_pixels = np.concatenate(
+            [patch_rgb[0, :], patch_rgb[-1, :], patch_rgb[:, 0], patch_rgb[:, -1]],
+            axis=0,
+        )
+
+    ring_median = np.median(border_pixels, axis=0).astype(np.float32)
+    ring_std = float(np.max(np.std(border_pixels.astype(np.float32), axis=0)))
+
+    interior = patch_rgb[iy0:iy1, ix0:ix1]
+    if interior.size == 0:
+        return
+
+    max_interior_dev = float(
+        np.max(np.linalg.norm(interior.astype(np.float32) - ring_median.reshape(1, 1, 3), axis=2))
+    )
+    # Already completely clean after surgical PDF text removal
+    if max_interior_dev < 8.0:
+        return
+
+    if ring_std < SOLID_BG_STD_THRESHOLD:
+        fill_color = (
+            float(np.clip(ring_median[0] / 255.0, 0.0, 1.0)),
+            float(np.clip(ring_median[1] / 255.0, 0.0, 1.0)),
+            float(np.clip(ring_median[2] / 255.0, 0.0, 1.0)),
+        )
+        page.draw_rect(target_rect, color=None, fill=fill_color, width=0, overlay=True)
+        return
+
+    full_mask = np.zeros((h, w), dtype=np.uint8)
+    roi_mask = _build_stroke_mask(interior, ring_median, font_size_pt=font_size_pt, is_icon=is_icon)
+    full_mask[iy0:iy1, ix0:ix1] = roi_mask
+    _zero_protected_in_mask(full_mask, clip_rect.x0, clip_rect.y0, sx, sy, protected_zones)
+
+    if int(np.count_nonzero(full_mask)) == 0:
+        return
+
+    patch_bgr = cv2.cvtColor(patch_rgb, cv2.COLOR_RGB2BGR)
+    inpainted_bgr = cv2.inpaint(patch_bgr, full_mask, inpaintRadius=3, flags=cv2.INPAINT_TELEA)
+    inpainted_rgb = cv2.cvtColor(inpainted_bgr, cv2.COLOR_BGR2RGB)
+
+    seamless_crop = inpainted_rgb[iy0:iy1, ix0:ix1]
+    buf = io.BytesIO()
+    Image.fromarray(seamless_crop).save(buf, format="PNG", optimize=True)
+    page.insert_image(target_rect, stream=buf.getvalue(), overlay=True)
+
+
+def _clean_vector_or_hybrid_page(
+    page: fitz.Page,
+    page_info: PageInfo,
+    blocks: list[TextBlockRecord],
+) -> None:
+    if not blocks:
+        return
+
+    protected = page_info.protected_mockup_zones
+    residual_targets: list[tuple[fitz.Rect, float, bool]] = []
+    has_redactions = False
+
+    for block in blocks:
+        if _is_protected(block.bbox_pt, protected):
+            continue
+
+        padded_bbox = fitz.Rect(
+            block.bbox_pt.x - 0.5,
+            block.bbox_pt.y - 0.5,
+            block.bbox_pt.x1 + 0.5,
+            block.bbox_pt.y1 + 0.5,
+        )
+        safe_rect = _clip_rect_away_from_protected(padded_bbox, page.rect, protected)
+        if safe_rect is None:
+            continue
+
+        had_pdf_text = bool(page.get_text("text", clip=safe_rect).strip())
+        page.add_redact_annot(safe_rect, fill=False)
+        has_redactions = True
+
+        # If text was baked into a raster/hybrid layer (no PDF text spans), queue seamless patch clean
+        if not had_pdf_text or page_info.page_kind.upper() == "HYBRID":
+            exact_rect = _clip_rect_away_from_protected(
+                fitz.Rect(block.bbox_pt.to_rect_tuple()),
+                page.rect,
+                protected,
+            )
+            if exact_rect is not None and not had_pdf_text:
+                residual_targets.append((exact_rect, block.font_size_pt, False))
+
+        # Always erase old inline icon positions (padded by 2.2pt for vector strokes) so they never ghost behind reflowed Vietnamese text
+        for icon in block.inline_icons:
+            if _is_protected(icon.orig_bbox_pt, protected):
+                continue
+            padded_icon_box = fitz.Rect(
+                icon.orig_bbox_pt.x - 2.2,
+                icon.orig_bbox_pt.y - 2.2,
+                icon.orig_bbox_pt.x1 + 2.2,
+                icon.orig_bbox_pt.y1 + 2.2,
+            )
+            icon_rect = _clip_rect_away_from_protected(
+                padded_icon_box,
+                page.rect,
+                protected,
+            )
+            if icon_rect is not None:
+                residual_targets.append((icon_rect, block.font_size_pt, True))
+
+    if has_redactions:
+        page.apply_redactions(
+            images=fitz.PDF_REDACT_IMAGE_NONE,
+            graphics=fitz.PDF_REDACT_LINE_ART_NONE,
+            text=fitz.PDF_REDACT_TEXT_REMOVE,
+        )
+
+    for target_rect, font_size_pt, is_icon in residual_targets:
+        _clean_residual_patch_on_vector_page(
+            page=page,
+            target_rect=target_rect,
+            protected_zones=protected,
+            font_size_pt=font_size_pt,
+            is_icon=is_icon,
+        )
+
+
+def _clean_scan_page_to_doc(
+    src_page: fitz.Page,
+    out_doc: fitz.Document,
+    page_info: PageInfo,
+    blocks: list[TextBlockRecord],
+) -> None:
+    pix = src_page.get_pixmap(dpi=CLEAN_DPI, alpha=False)
+    page_rgb = _pixmap_to_rgb(pix)
+    h, w = page_rgb.shape[:2]
+    sx = w / src_page.rect.width
+    sy = h / src_page.rect.height
+    protected = page_info.protected_mockup_zones
+
+    regions: list[tuple[BBoxPt, float, bool]] = []
+    for block in blocks:
+        if _is_protected(block.bbox_pt, protected):
+            continue
+        regions.append((block.bbox_pt, block.font_size_pt, False))
+        for icon in block.inline_icons:
+            if not _is_protected(icon.orig_bbox_pt, protected):
+                regions.append((icon.orig_bbox_pt, block.font_size_pt, True))
+
+    for bbox, fs_pt, is_icon in regions:
+        pad_px = 14
+        ix0 = max(0, int(round((bbox.x - src_page.rect.x0 - 1.0) * sx)))
+        iy0 = max(0, int(round((bbox.y - src_page.rect.y0 - 1.0) * sy)))
+        ix1 = min(w, int(round((bbox.x1 - src_page.rect.x0 + 1.0) * sx)))
+        iy1 = min(h, int(round((bbox.y1 - src_page.rect.y0 + 1.0) * sy)))
+        if ix1 <= ix0 or iy1 <= iy0:
+            continue
+
+        cx0 = max(0, ix0 - pad_px)
+        cy0 = max(0, iy0 - pad_px)
+        cx1 = min(w, ix1 + pad_px)
+        cy1 = min(h, iy1 + pad_px)
+
+        crop_rgb = page_rgb[cy0:cy1, cx0:cx1]
+        ch, cw = crop_rgb.shape[:2]
+        rx0, ry0 = ix0 - cx0, iy0 - cy0
+        rx1, ry1 = ix1 - cx0, iy1 - cy0
+
+        ring_bool = np.ones((ch, cw), dtype=bool)
+        ring_bool[ry0:ry1, rx0:rx1] = False
+        border_px = crop_rgb[ring_bool]
+        ring_median = (
+            np.median(border_px, axis=0).astype(np.float32)
+            if border_px.size > 0
+            else np.array([255.0, 255.0, 255.0], dtype=np.float32)
+        )
+
+        local_mask = np.zeros((ch, cw), dtype=np.uint8)
+        local_mask[ry0:ry1, rx0:rx1] = _build_stroke_mask(
+            crop_rgb[ry0:ry1, rx0:rx1],
+            ring_median,
+            font_size_pt=fs_pt,
+            is_icon=is_icon,
+        )
+        _zero_protected_in_mask(
+            local_mask,
+            src_page.rect.x0 + (cx0 / sx),
+            src_page.rect.y0 + (cy0 / sy),
+            sx,
+            sy,
+            protected,
+        )
+
+        if int(np.count_nonzero(local_mask)) == 0:
+            continue
+
+        crop_bgr = cv2.cvtColor(crop_rgb, cv2.COLOR_RGB2BGR)
+        inpainted_bgr = cv2.inpaint(crop_bgr, local_mask, inpaintRadius=3, flags=cv2.INPAINT_TELEA)
+        page_rgb[cy0:cy1, cx0:cx1] = cv2.cvtColor(inpainted_bgr, cv2.COLOR_BGR2RGB)
+
+    buf = io.BytesIO()
+    Image.fromarray(page_rgb).save(buf, format="JPEG", quality=92, optimize=True)
+
+    target_w = page_info.width_pt if page_info.width_pt > 0 else float(src_page.rect.width)
+    target_h = page_info.height_pt if page_info.height_pt > 0 else float(src_page.rect.height)
+    new_page = out_doc.new_page(width=target_w, height=target_h)
+    new_page.insert_image(new_page.rect, stream=buf.getvalue())
+
+
+def clean_pdf_pages(
+    input_pdf: Path,
+    ws_dir: Path,
+    page_numbers: list[int] | None = None,
+) -> Path:
+    """Surgically clean extracted text & old inline icons while preserving vector art & mockup zones."""
+    input_pdf = Path(input_pdf)
+    ws_dir = Path(ws_dir)
+    ws_dir.mkdir(parents=True, exist_ok=True)
+
+    src_doc = fitz.open(input_pdf)
+    try:
+        if src_doc.is_encrypted or src_doc.needs_pass:
+            src_doc.authenticate("")
+            if src_doc.needs_pass:
+                raise PermissionError(
+                    f"PDF '{input_pdf.name}' requires a user password and cannot be unlocked automatically."
+                )
+
+        pages_map = _load_page_analysis(ws_dir, src_doc)
+        blocks_by_page = _load_blocks_by_page(ws_dir)
+
+        total_pages = len(src_doc)
+        if page_numbers is None:
+            selected_pnos = list(range(1, total_pages + 1))
+        else:
+            selected_pnos = [p for p in page_numbers if 1 <= p <= total_pages]
+
+        out_doc = fitz.open()
+        try:
+            for pno in selected_pnos:
+                src_idx = pno - 1
+                pinfo = pages_map[pno]
+                page_blocks = blocks_by_page.get(pno, [])
+
+                if pinfo.page_kind.upper() == "SCAN":
+                    _clean_scan_page_to_doc(
+                        src_page=src_doc[src_idx],
+                        out_doc=out_doc,
+                        page_info=pinfo,
+                        blocks=page_blocks,
+                    )
+                else:
+                    out_doc.insert_pdf(src_doc, from_page=src_idx, to_page=src_idx)
+                    dest_page = out_doc[-1]
+                    _clean_vector_or_hybrid_page(
+                        page=dest_page,
+                        page_info=pinfo,
+                        blocks=page_blocks,
+                    )
+
+            cleaned_path = ws_dir / "cleaned_base.pdf"
+            out_doc.save(cleaned_path, garbage=3, deflate=True)
+
+            index_path = ws_dir / "cleaned_pages_index.json"
+            index_path.write_text(
+                json.dumps({"page_numbers": selected_pnos}, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            return cleaned_path
+        finally:
+            out_doc.close()
+    finally:
+        src_doc.close()
