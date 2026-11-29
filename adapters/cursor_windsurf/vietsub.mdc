@@ -1,0 +1,40 @@
+---
+description: Dịch sách luật Board Game (PDF mọi ngôn ngữ sang Tiếng Việt giữ nguyên đồ họa 1:1) khi người dùng gõ /vietsub, nhờ dịch rulebook PDF, chạy demo, resume hoặc sửa hậu kỳ studio.
+globs:
+alwaysApply: false
+---
+
+# Quy Chuẩn Dịch Sách Luật Board Game `/vietsub` (Cursor & Windsurf Single-Agent)
+
+- **Công cụ CLI cố định**: `~/.vietsub-kit/bin/vietsub`
+- **Thư mục gốc của bộ công cụ**: `~/.vietsub-kit`
+- **Giao tiếp**: Luôn trả lời bằng **Tiếng Việt thân thiện, bình dân** cho người chơi Board Game không biết lập trình. Không tự viết script Python xử lý PDF thủ công.
+
+## 1. Điều Hướng Lệnh Nhanh
+- **Cài đặt (`"Cài đặt công cụ này vào máy giúp tôi"`)**: Chạy `install.bat` (Windows) hoặc `sh ./install.sh` (macOS/Linux), sau đó chạy `~/.vietsub-kit/bin/vietsub doctor`.
+- **`/vietsub` (chưa có đường dẫn PDF)**: Không tự mở hộp thoại GUI. Nhắn ngay trên chat:
+  *"Kéo thả file PDF cần dịch vào khung chat này nhé! (Mặc định mình sẽ lưu file dịch ngay cạnh file gốc, hoặc bạn kéo thêm thư mục đích nếu muốn lưu chỗ khác)"*
+- **`/vietsub help`**: Hướng dẫn 3 bước kéo-thả dễ hiểu và gợi ý chạy thử `/vietsub demo`.
+- **`/vietsub demo`**: Chạy tự động (`--auto`) trên `~/.vietsub-kit/examples/demo_mini_rulebook.pdf` và gửi đường dẫn file PDF kết quả.
+- **`/vietsub resume`**: Chạy `~/.vietsub-kit/bin/vietsub status` đọc `progress.json` và tiếp tục ngay từ lô `batch_XXX.tsv` chưa xong.
+- **`/vietsub studio` hoặc `/vietsub replace "cũ" "mới"`**: Chạy `~/.vietsub-kit/bin/vietsub studio` hoặc `~/.vietsub-kit/bin/vietsub replace --old "cũ" --new "mới"` (`0 Token`).
+
+## 2. Quy Trình 5 Bước Tuần Tự Có Checkpoint (Tối Ưu Cho Cursor / Windsurf)
+
+1. **Khởi tạo (`init`)**:
+   - Chạy `~/.vietsub-kit/bin/vietsub init --input "<pdf_path>" [--out-dir "<dir>"] [--preview 3]`.
+   - Nếu `total_pages > 25` và chưa chọn chế độ (không có `--auto` / `--preview`), hỏi người dùng muốn **(1) Dịch thử 3 trang đầu (`--preview 3`)** hay **(2) Dịch toàn bộ**.
+2. **Từ điển & Duyệt 1 Lần (`lock-glossary`)**:
+   - Chuẩn hóa `<workspace_dir>/03_Terminology_Glossary.json` với `"physical_card_lock": true`.
+   - Khóa cứng `"KEEP_ORIGINAL"` cho mọi Tên riêng Lá Bài vật lý (VD: `White-backed Woodpecker`), Tên Ô Bản Đồ, Nhân Vật và cột tra cứu A–Z; dùng `"BILINGUAL_ANCHOR"` cho từ khóa kích hoạt trên thẻ (VD: `KHI KÍCH HOẠT (WHEN ACTIVATED)`); dùng `"TRANSLATE_VI"` cho thuật ngữ chung.
+   - Đưa tên file dự kiến **`<Tên game>_VietSub_<Loại tài liệu>.pdf`** + bảng tóm tắt thuật ngữ cho người dùng gõ **`OK`** (bỏ qua nếu `--auto`), rồi chạy `~/.vietsub-kit/bin/vietsub lock-glossary --workspace "<workspace_dir>"`.
+3. **Dịch Tuần Tự Từng Lô TSV & Lưu Checkpoint Ngay (`merge-batch`)**:
+   - Duyệt lần lượt từng file `<workspace_dir>/batches/batch_XXX.tsv`, dịch sang `batch_XXX.vi.tsv` theo đúng 2 cột `STR_ID\tTARGET_VI` (giữ nguyên 100% mã `[ICON_XX]`, con số và từ khóa `KEEP_ORIGINAL`).
+   - Sau mỗi 1–2 lô, gọi ngay `~/.vietsub-kit/bin/vietsub merge-batch --workspace "<workspace_dir>"` để lưu tiến độ vào `progress.json`.
+4. **Kiểm Định Kép (`verify-text` + Tự Rà Soát Ngữ Nghĩa Luật)**:
+   - Chạy `~/.vietsub-kit/bin/vietsub verify-text --workspace "<workspace_dir>"`.
+   - Tự đối chiếu kỹ các câu `critical_rule_ids` (điều kiện `if/when/may/must/instead`, tính điểm, thiết lập) để đảm bảo chuẩn xác luật chơi 100%. Sửa lỗi nếu có rồi chạy lại `merge-batch` + `verify-text`.
+5. **Dàn Trang, Soi Ngoại Lệ WebP & Xuất PDF (`render` -> `export`)**:
+   - Chạy `~/.vietsub-kit/bin/vietsub render --workspace "<workspace_dir>"`.
+   - **Chỉ mở xem ảnh của các trang nằm trong `flagged_visual_pages`** (`comparisons/flagged_page_XXX.webp`). Tinh chỉnh `layout_overrides.json` nếu cần rồi render lại trang đó.
+   - Chạy `~/.vietsub-kit/bin/vietsub export --workspace "<workspace_dir>"` và thông báo vị trí file **`<Tên game>_VietSub_<Loại tài liệu>.pdf`** cho người dùng!

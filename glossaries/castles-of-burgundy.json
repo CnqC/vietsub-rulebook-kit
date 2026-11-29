@@ -1,0 +1,373 @@
+{
+  "game_title": "The Castles of Burgundy",
+  "game_slug": "castles-of-burgundy",
+  "version": "1.0",
+  "physical_card_lock": true,
+  "policy_notes": [
+    "Giữ nguyên tựa game gốc The Castles of Burgundy trên biểu trưng trang bìa, tên tác giả Stefan Feld và nhà xuất bản alea / Ravensburger / Awaken Realms.",
+    "Tuân thủ tuyệt đối bảng thuật ngữ chuẩn xuyên suốt phần luật cơ bản, lề tóm tắt, sơ đồ Lãnh địa và tất cả các bản mở rộng.",
+    "Phân biệt rõ 'Boarding house' -> 'Nhà trọ' (công trình màu be trong bản cơ bản) và 'Inn' -> 'Quán trọ' (mảnh mở rộng The Inns)."
+  ],
+  "terms": [
+    {
+      "source_term": "The Castles of Burgundy",
+      "target_vi": "The Castles of Burgundy",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Game Title"
+    },
+    {
+      "source_term": "Stefan Feld",
+      "target_vi": "Stefan Feld",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Designer"
+    },
+    {
+      "source_term": "Ravensburger",
+      "target_vi": "Ravensburger",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Publisher"
+    },
+    {
+      "source_term": "alea",
+      "target_vi": "alea",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Publisher"
+    },
+    {
+      "source_term": "Duchy",
+      "target_vi": "Lãnh địa",
+      "policy": "TRANSLATE_VI",
+      "category": "Core Concept"
+    },
+    {
+      "source_term": "Player board",
+      "target_vi": "bảng người chơi",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Overview board",
+      "target_vi": "bảng tóm tắt",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Game board",
+      "target_vi": "bàn chơi chính",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Phase",
+      "target_vi": "Giai đoạn",
+      "policy": "TRANSLATE_VI",
+      "category": "Game Structure"
+    },
+    {
+      "source_term": "Phase space",
+      "target_vi": "ô giai đoạn",
+      "policy": "TRANSLATE_VI",
+      "category": "Board Area"
+    },
+    {
+      "source_term": "Round",
+      "target_vi": "Vòng chơi",
+      "policy": "TRANSLATE_VI",
+      "category": "Game Structure"
+    },
+    {
+      "source_term": "Hex tile",
+      "target_vi": "mảnh lục giác",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Hex space",
+      "target_vi": "ô lục giác",
+      "policy": "TRANSLATE_VI",
+      "category": "Board Area"
+    },
+    {
+      "source_term": "Key space",
+      "target_vi": "ô chìa khóa",
+      "policy": "TRANSLATE_VI",
+      "category": "Player Board Area"
+    },
+    {
+      "source_term": "Used die storage space",
+      "target_vi": "ô đặt xúc xắc đã dùng",
+      "policy": "TRANSLATE_VI",
+      "category": "Player Board Area"
+    },
+    {
+      "source_term": "Goods storage space",
+      "target_vi": "ô chứa hàng hóa",
+      "policy": "TRANSLATE_VI",
+      "category": "Player Board Area"
+    },
+    {
+      "source_term": "Sold goods storage space",
+      "target_vi": "ô chứa hàng hóa đã bán",
+      "policy": "TRANSLATE_VI",
+      "category": "Player Board Area"
+    },
+    {
+      "source_term": "Depot",
+      "target_vi": "Kho chứa",
+      "policy": "TRANSLATE_VI",
+      "category": "Board Area"
+    },
+    {
+      "source_term": "Numbered depot",
+      "target_vi": "Kho chứa đánh số",
+      "policy": "TRANSLATE_VI",
+      "category": "Board Area"
+    },
+    {
+      "source_term": "Central black depot",
+      "target_vi": "Kho đen trung tâm",
+      "policy": "TRANSLATE_VI",
+      "category": "Board Area"
+    },
+    {
+      "source_term": "Goods tile",
+      "target_vi": "mảnh Hàng hóa",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Silverling",
+      "target_vi": "Đồng bạc",
+      "policy": "TRANSLATE_VI",
+      "category": "Resource"
+    },
+    {
+      "source_term": "Silver coin",
+      "target_vi": "Đồng bạc",
+      "policy": "TRANSLATE_VI",
+      "category": "Resource"
+    },
+    {
+      "source_term": "Worker",
+      "target_vi": "Công nhân",
+      "policy": "TRANSLATE_VI",
+      "category": "Resource"
+    },
+    {
+      "source_term": "Worker tile",
+      "target_vi": "mảnh Công nhân",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "White die",
+      "target_vi": "xúc xắc trắng",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Turn order track",
+      "target_vi": "thanh Thứ tự lượt",
+      "policy": "TRANSLATE_VI",
+      "category": "Board Area"
+    },
+    {
+      "source_term": "Victory point (VP)",
+      "target_vi": "điểm chiến thắng (VP)",
+      "policy": "BILINGUAL_ANCHOR",
+      "category": "Scoring"
+    },
+    {
+      "source_term": "Victory point track",
+      "target_vi": "thanh điểm chiến thắng",
+      "policy": "TRANSLATE_VI",
+      "category": "Board Area"
+    },
+    {
+      "source_term": "Bonus tile",
+      "target_vi": "mảnh Thưởng",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Region",
+      "target_vi": "Vùng",
+      "policy": "TRANSLATE_VI",
+      "category": "Player Board Area"
+    },
+    {
+      "source_term": "Pasture",
+      "target_vi": "Đồng cỏ",
+      "policy": "TRANSLATE_VI",
+      "category": "Region"
+    },
+    {
+      "source_term": "Livestock",
+      "target_vi": "Gia súc",
+      "policy": "TRANSLATE_VI",
+      "category": "Tile Type"
+    },
+    {
+      "source_term": "Cow",
+      "target_vi": "Bò",
+      "policy": "TRANSLATE_VI",
+      "category": "Livestock"
+    },
+    {
+      "source_term": "Sheep",
+      "target_vi": "Cừu",
+      "policy": "TRANSLATE_VI",
+      "category": "Livestock"
+    },
+    {
+      "source_term": "Pig",
+      "target_vi": "Lợn",
+      "policy": "TRANSLATE_VI",
+      "category": "Livestock"
+    },
+    {
+      "source_term": "Chicken",
+      "target_vi": "Gà",
+      "policy": "TRANSLATE_VI",
+      "category": "Livestock"
+    },
+    {
+      "source_term": "Goose",
+      "target_vi": "Ngỗng",
+      "policy": "TRANSLATE_VI",
+      "category": "Expansion Livestock"
+    },
+    {
+      "source_term": "River",
+      "target_vi": "Dòng sông",
+      "policy": "TRANSLATE_VI",
+      "category": "Region"
+    },
+    {
+      "source_term": "Ship",
+      "target_vi": "Tàu thuyền",
+      "policy": "TRANSLATE_VI",
+      "category": "Tile Type"
+    },
+    {
+      "source_term": "Town",
+      "target_vi": "Thị trấn",
+      "policy": "TRANSLATE_VI",
+      "category": "Region"
+    },
+    {
+      "source_term": "Building",
+      "target_vi": "Công trình",
+      "policy": "TRANSLATE_VI",
+      "category": "Tile Type"
+    },
+    {
+      "source_term": "Market",
+      "target_vi": "Chợ",
+      "policy": "TRANSLATE_VI",
+      "category": "Building"
+    },
+    {
+      "source_term": "Carpenter's Workshop",
+      "target_vi": "Xưởng mộc",
+      "policy": "TRANSLATE_VI",
+      "category": "Building"
+    },
+    {
+      "source_term": "Church",
+      "target_vi": "Nhà thờ",
+      "policy": "TRANSLATE_VI",
+      "category": "Building"
+    },
+    {
+      "source_term": "Warehouse",
+      "target_vi": "Nhà kho",
+      "policy": "TRANSLATE_VI",
+      "category": "Building"
+    },
+    {
+      "source_term": "Boarding house",
+      "target_vi": "Nhà trọ",
+      "policy": "TRANSLATE_VI",
+      "category": "Building"
+    },
+    {
+      "source_term": "Bank",
+      "target_vi": "Ngân hàng",
+      "policy": "TRANSLATE_VI",
+      "category": "Building"
+    },
+    {
+      "source_term": "City Hall",
+      "target_vi": "Tòa thị chính",
+      "policy": "TRANSLATE_VI",
+      "category": "Building"
+    },
+    {
+      "source_term": "Watchtower",
+      "target_vi": "Tháp canh",
+      "policy": "TRANSLATE_VI",
+      "category": "Building"
+    },
+    {
+      "source_term": "Crane",
+      "target_vi": "Cần trục",
+      "policy": "TRANSLATE_VI",
+      "category": "Expansion Building"
+    },
+    {
+      "source_term": "Mine",
+      "target_vi": "Hầm mỏ",
+      "policy": "TRANSLATE_VI",
+      "category": "Region / Tile Type"
+    },
+    {
+      "source_term": "Castle",
+      "target_vi": "Lâu đài",
+      "policy": "TRANSLATE_VI",
+      "category": "Region / Tile Type"
+    },
+    {
+      "source_term": "Monastery",
+      "target_vi": "Tu viện",
+      "policy": "TRANSLATE_VI",
+      "category": "Region / Tile Type"
+    },
+    {
+      "source_term": "Knowledge tile",
+      "target_vi": "mảnh Tri thức",
+      "policy": "TRANSLATE_VI",
+      "category": "Tile Type"
+    },
+    {
+      "source_term": "Inn",
+      "target_vi": "Quán trọ",
+      "policy": "TRANSLATE_VI",
+      "category": "Expansion Tile"
+    },
+    {
+      "source_term": "The Border Posts",
+      "target_vi": "Đồn Biên giới",
+      "policy": "TRANSLATE_VI",
+      "category": "Expansion"
+    },
+    {
+      "source_term": "The Trade Routes",
+      "target_vi": "Tuyến Giao thương",
+      "policy": "TRANSLATE_VI",
+      "category": "Expansion"
+    },
+    {
+      "source_term": "The Shields",
+      "target_vi": "Khiên Gia huy",
+      "policy": "TRANSLATE_VI",
+      "category": "Expansion"
+    },
+    {
+      "source_term": "Pay tribute",
+      "target_vi": "nộp cống nạp",
+      "policy": "TRANSLATE_VI",
+      "category": "Mechanic"
+    }
+  ]
+}

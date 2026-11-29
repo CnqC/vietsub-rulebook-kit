@@ -1,0 +1,271 @@
+{
+  "game_title": "Harmonies",
+  "game_slug": "harmonies",
+  "version": "1.0",
+  "physical_card_lock": true,
+  "policy_notes": [
+    "Giữ nguyên tựa game HARMONIES, tên nhà xuất bản Libellud, tên tác giả Johan Benvenuto và họa sĩ Maëva Da Silva ở chế độ KEEP_ORIGINAL.",
+    "Đồng bộ tuyệt đối thuật ngữ giữa phần luật chi tiết (trang 2–11) và bảng Hỗ trợ Người chơi ở bìa sau (trang 12).",
+    "Thẻ Động vật và thẻ Tinh linh trong Harmonies không in chữ trên thẻ vật lý (chỉ có tranh và ký hiệu), nên khi sách luật gọi tên ví dụ thì dùng BILINGUAL_ANCHOR hoặc dịch tự nhiên."
+  ],
+  "terms": [
+    {
+      "source_term": "Harmonies",
+      "target_vi": "Harmonies",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Game Title"
+    },
+    {
+      "source_term": "Libellud",
+      "target_vi": "Libellud",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Publisher"
+    },
+    {
+      "source_term": "Johan Benvenuto",
+      "target_vi": "Johan Benvenuto",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Designer"
+    },
+    {
+      "source_term": "Maëva Da Silva",
+      "target_vi": "Maëva Da Silva",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Illustrator"
+    },
+    {
+      "source_term": "Token",
+      "target_vi": "token",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Component"
+    },
+    {
+      "source_term": "Central board",
+      "target_vi": "bàn chơi Trung tâm",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Personal board",
+      "target_vi": "bảng Cá nhân",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Side A",
+      "target_vi": "Mặt A",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Side B",
+      "target_vi": "Mặt B",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Reminder card",
+      "target_vi": "thẻ Nhắc nhở",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Pouch",
+      "target_vi": "Túi rút",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Landscape",
+      "target_vi": "Cảnh quan",
+      "policy": "TRANSLATE_VI",
+      "category": "Mechanic"
+    },
+    {
+      "source_term": "Habitat",
+      "target_vi": "Môi trường sống",
+      "policy": "TRANSLATE_VI",
+      "category": "Mechanic"
+    },
+    {
+      "source_term": "Habitat pattern",
+      "target_vi": "mô hình Môi trường sống",
+      "policy": "TRANSLATE_VI",
+      "category": "Mechanic"
+    },
+    {
+      "source_term": "Animal",
+      "target_vi": "Động vật",
+      "policy": "TRANSLATE_VI",
+      "category": "Mechanic"
+    },
+    {
+      "source_term": "Animal card",
+      "target_vi": "thẻ Động vật",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Animal cube",
+      "target_vi": "khối Động vật",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Nature's Spirit",
+      "target_vi": "Tinh linh Thiên nhiên",
+      "policy": "TRANSLATE_VI",
+      "category": "Module"
+    },
+    {
+      "source_term": "Nature's Spirit card",
+      "target_vi": "thẻ Tinh linh Thiên nhiên",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Spirit cube",
+      "target_vi": "khối Tinh linh",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Scorepad",
+      "target_vi": "Tập phiếu điểm",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Draw pile",
+      "target_vi": "chồng bài rút",
+      "policy": "TRANSLATE_VI",
+      "category": "Game Zone"
+    },
+    {
+      "source_term": "Reserve",
+      "target_vi": "nguồn dự trữ",
+      "policy": "TRANSLATE_VI",
+      "category": "Game Zone"
+    },
+    {
+      "source_term": "Mountain",
+      "target_vi": "Núi",
+      "policy": "TRANSLATE_VI",
+      "category": "Landscape Type"
+    },
+    {
+      "source_term": "Building",
+      "target_vi": "Công trình",
+      "policy": "TRANSLATE_VI",
+      "category": "Landscape Type"
+    },
+    {
+      "source_term": "Tree",
+      "target_vi": "Cây cối",
+      "policy": "TRANSLATE_VI",
+      "category": "Landscape Type"
+    },
+    {
+      "source_term": "Water",
+      "target_vi": "Mặt nước",
+      "policy": "TRANSLATE_VI",
+      "category": "Landscape Type"
+    },
+    {
+      "source_term": "Field",
+      "target_vi": "Cánh đồng",
+      "policy": "TRANSLATE_VI",
+      "category": "Landscape Type"
+    },
+    {
+      "source_term": "River",
+      "target_vi": "Dòng sông",
+      "policy": "TRANSLATE_VI",
+      "category": "Landscape Subtype"
+    },
+    {
+      "source_term": "Island",
+      "target_vi": "Hòn đảo",
+      "policy": "TRANSLATE_VI",
+      "category": "Landscape Subtype"
+    },
+    {
+      "source_term": "Mandatory",
+      "target_vi": "Bắt buộc",
+      "policy": "TRANSLATE_VI",
+      "category": "Action Type"
+    },
+    {
+      "source_term": "Optional",
+      "target_vi": "Tùy chọn",
+      "policy": "TRANSLATE_VI",
+      "category": "Action Type"
+    },
+    {
+      "source_term": "Take and place tokens",
+      "target_vi": "Lấy và đặt token",
+      "policy": "TRANSLATE_VI",
+      "category": "Action"
+    },
+    {
+      "source_term": "Take 1 Animal card",
+      "target_vi": "Lấy 1 thẻ Động vật",
+      "policy": "TRANSLATE_VI",
+      "category": "Action"
+    },
+    {
+      "source_term": "Place 1 Animal cube",
+      "target_vi": "Đặt 1 khối Động vật",
+      "policy": "TRANSLATE_VI",
+      "category": "Action"
+    },
+    {
+      "source_term": "Setup",
+      "target_vi": "Chuẩn bị",
+      "policy": "TRANSLATE_VI",
+      "category": "Section Heading"
+    },
+    {
+      "source_term": "Game Turn",
+      "target_vi": "Lượt chơi",
+      "policy": "TRANSLATE_VI",
+      "category": "Section Heading"
+    },
+    {
+      "source_term": "End of Game",
+      "target_vi": "Kết thúc trò chơi",
+      "policy": "TRANSLATE_VI",
+      "category": "Section Heading"
+    },
+    {
+      "source_term": "Tallying Points",
+      "target_vi": "Tính điểm",
+      "policy": "TRANSLATE_VI",
+      "category": "Section Heading"
+    },
+    {
+      "source_term": "Solo Mode",
+      "target_vi": "Chế độ Chơi đơn",
+      "policy": "TRANSLATE_VI",
+      "category": "Section Heading"
+    },
+    {
+      "source_term": "Player Aid",
+      "target_vi": "Hỗ trợ Người chơi",
+      "policy": "TRANSLATE_VI",
+      "category": "Section Heading"
+    },
+    {
+      "source_term": "Fennec Fox",
+      "target_vi": "Cáo Fennec (Fennec Fox)",
+      "policy": "BILINGUAL_ANCHOR",
+      "category": "Animal Example"
+    },
+    {
+      "source_term": "Lion's Spirit",
+      "target_vi": "Tinh linh Sư tử (Lion's Spirit)",
+      "policy": "BILINGUAL_ANCHOR",
+      "category": "Spirit Example"
+    }
+  ]
+}

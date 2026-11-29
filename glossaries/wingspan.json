@@ -1,0 +1,343 @@
+{
+  "game_title": "Wingspan",
+  "game_slug": "wingspan",
+  "version": "2.0",
+  "physical_card_lock": true,
+  "policy_notes": [
+    "KHÓA CỨNG TÊN THẺ VẬT LÝ (physical_card_lock = true): Giữ nguyên 100% tên tiếng Anh gốc của mọi Thẻ Chim (Bird card) và Thẻ Điểm Thưởng (Bonus card) cả trong sách luật lẫn cột tra cứu A-Z ở Phụ lục (ví dụ: White-backed Woodpecker, Griffon Vulture, Common Blackbird, Squacco Heron). Tuyệt đối KHÔNG dịch tên chim sang tiếng Việt in hoa để người chơi cầm bài gốc tiếng Anh tra cứu A-Z chính xác và không làm tràn khung tiêu đề.",
+    "Các cụm kích hoạt năng lực chim in trên thẻ dùng chuẩn BILINGUAL_ANCHOR ở tiêu đề giải thích hoặc lần xuất hiện chính để người chơi đối chiếu màu sắc và chữ in trên thẻ: KHI KÍCH HOẠT (WHEN ACTIVATED), KHI CHƠI (WHEN PLAYED), GIỮA CÁC LƯỢT (ONCE BETWEEN TURNS), CUỐI VÒNG (ROUND END), CUỐI VÁN (GAME END).",
+    "Bảo toàn tuyệt đối mọi mã biểu tượng trôi giữa dòng (Inline Icons): [ICON_XX] hoặc các ký hiệu [invertebrate], [seed], [fish], [fruit], [rodent], [wild], [egg], [card], [die], [predator], [forest], [grassland], [wetland], [bowl], [cavity], [ground], [platform], [star]."
+  ],
+  "terms": [
+    {
+      "source_term": "Wingspan",
+      "target_vi": "Wingspan",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Game Title"
+    },
+    {
+      "source_term": "European Expansion",
+      "target_vi": "Bản Mở Rộng Châu Âu (European Expansion)",
+      "policy": "BILINGUAL_ANCHOR",
+      "category": "Expansion Title"
+    },
+    {
+      "source_term": "Stonemaier Games",
+      "target_vi": "Stonemaier Games",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Publisher"
+    },
+    {
+      "source_term": "Automa",
+      "target_vi": "Automa",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Solo Mode"
+    },
+    {
+      "source_term": "Automubon Society",
+      "target_vi": "Automubon Society",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Proper Noun"
+    },
+    {
+      "source_term": "White-backed Woodpecker",
+      "target_vi": "White-backed Woodpecker",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Physical Bird Card"
+    },
+    {
+      "source_term": "Griffon Vulture",
+      "target_vi": "Griffon Vulture",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Physical Bird Card"
+    },
+    {
+      "source_term": "Common Blackbird",
+      "target_vi": "Common Blackbird",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Physical Bird Card"
+    },
+    {
+      "source_term": "Squacco Heron",
+      "target_vi": "Squacco Heron",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Physical Bird Card"
+    },
+    {
+      "source_term": "European Robin",
+      "target_vi": "European Robin",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Physical Bird Card"
+    },
+    {
+      "source_term": "Eurasian Jay",
+      "target_vi": "Eurasian Jay",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Physical Bird Card"
+    },
+    {
+      "source_term": "Snowy Owl",
+      "target_vi": "Snowy Owl",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Physical Bird Card"
+    },
+    {
+      "source_term": "Mute Swan",
+      "target_vi": "Mute Swan",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Physical Bird Card"
+    },
+    {
+      "source_term": "Common Chaffinch",
+      "target_vi": "Common Chaffinch",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Physical Bird Card"
+    },
+    {
+      "source_term": "WHEN ACTIVATED",
+      "target_vi": "KHI KÍCH HOẠT (WHEN ACTIVATED)",
+      "policy": "BILINGUAL_ANCHOR",
+      "category": "Power Trigger (Brown)"
+    },
+    {
+      "source_term": "WHEN PLAYED",
+      "target_vi": "KHI CHƠI (WHEN PLAYED)",
+      "policy": "BILINGUAL_ANCHOR",
+      "category": "Power Trigger (White)"
+    },
+    {
+      "source_term": "WHEN PLACED",
+      "target_vi": "KHI ĐẶT (WHEN PLACED)",
+      "policy": "BILINGUAL_ANCHOR",
+      "category": "Power Trigger (White)"
+    },
+    {
+      "source_term": "ONCE BETWEEN TURNS",
+      "target_vi": "GIỮA CÁC LƯỢT (ONCE BETWEEN TURNS)",
+      "policy": "BILINGUAL_ANCHOR",
+      "category": "Power Trigger (Pink)"
+    },
+    {
+      "source_term": "ROUND END",
+      "target_vi": "CUỐI VÒNG (ROUND END)",
+      "policy": "BILINGUAL_ANCHOR",
+      "category": "Power Trigger (Teal)"
+    },
+    {
+      "source_term": "GAME END",
+      "target_vi": "CUỐI VÁN (GAME END)",
+      "policy": "BILINGUAL_ANCHOR",
+      "category": "Power Trigger (Yellow)"
+    },
+    {
+      "source_term": "Components",
+      "target_vi": "THÀNH PHẦN",
+      "policy": "TRANSLATE_VI",
+      "category": "Section Heading"
+    },
+    {
+      "source_term": "Setup",
+      "target_vi": "THIẾT LẬP",
+      "policy": "TRANSLATE_VI",
+      "category": "Section Heading"
+    },
+    {
+      "source_term": "Appendix",
+      "target_vi": "PHỤ LỤC",
+      "policy": "TRANSLATE_VI",
+      "category": "Section Heading"
+    },
+    {
+      "source_term": "Birdfeeder",
+      "target_vi": "máng ăn",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Bird tray",
+      "target_vi": "khay chim",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Supply",
+      "target_vi": "nguồn chung",
+      "policy": "TRANSLATE_VI",
+      "category": "Game Zone"
+    },
+    {
+      "source_term": "Personal supply",
+      "target_vi": "kho cá nhân",
+      "policy": "TRANSLATE_VI",
+      "category": "Game Zone"
+    },
+    {
+      "source_term": "Player mat",
+      "target_vi": "bảng người chơi",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Goal mat",
+      "target_vi": "bảng mục tiêu",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Goal tile",
+      "target_vi": "mảnh mục tiêu",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "End-of-round goal",
+      "target_vi": "mục tiêu cuối vòng",
+      "policy": "TRANSLATE_VI",
+      "category": "Mechanic"
+    },
+    {
+      "source_term": "Reference tile",
+      "target_vi": "mảnh tham chiếu",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Bonus card",
+      "target_vi": "thẻ điểm thưởng",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Bird card",
+      "target_vi": "thẻ chim",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Action cube",
+      "target_vi": "khối hành động",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Food token",
+      "target_vi": "token thức ăn",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Egg miniature",
+      "target_vi": "mô hình trứng",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Habitat",
+      "target_vi": "môi trường sống",
+      "policy": "TRANSLATE_VI",
+      "category": "Mechanic"
+    },
+    {
+      "source_term": "Forest",
+      "target_vi": "Rừng",
+      "policy": "TRANSLATE_VI",
+      "category": "Habitat"
+    },
+    {
+      "source_term": "Grassland",
+      "target_vi": "Đồng cỏ",
+      "policy": "TRANSLATE_VI",
+      "category": "Habitat"
+    },
+    {
+      "source_term": "Wetland",
+      "target_vi": "Đầm lầy",
+      "policy": "TRANSLATE_VI",
+      "category": "Habitat"
+    },
+    {
+      "source_term": "Play a Bird",
+      "target_vi": "Chơi một thẻ chim",
+      "policy": "TRANSLATE_VI",
+      "category": "Action"
+    },
+    {
+      "source_term": "Gain Food",
+      "target_vi": "Lấy thức ăn",
+      "policy": "TRANSLATE_VI",
+      "category": "Action"
+    },
+    {
+      "source_term": "Lay Eggs",
+      "target_vi": "Đẻ trứng",
+      "policy": "TRANSLATE_VI",
+      "category": "Action"
+    },
+    {
+      "source_term": "Draw Bird Cards",
+      "target_vi": "Rút thẻ chim",
+      "policy": "TRANSLATE_VI",
+      "category": "Action"
+    },
+    {
+      "source_term": "Tuck",
+      "target_vi": "luồn",
+      "policy": "TRANSLATE_VI",
+      "category": "Mechanic"
+    },
+    {
+      "source_term": "Tucked card",
+      "target_vi": "thẻ luồn dưới chim",
+      "policy": "TRANSLATE_VI",
+      "category": "Mechanic"
+    },
+    {
+      "source_term": "Cache",
+      "target_vi": "tích trữ",
+      "policy": "TRANSLATE_VI",
+      "category": "Mechanic"
+    },
+    {
+      "source_term": "Reset the birdfeeder",
+      "target_vi": "đổ lại máng ăn",
+      "policy": "TRANSLATE_VI",
+      "category": "Mechanic"
+    },
+    {
+      "source_term": "Invertebrate",
+      "target_vi": "sâu bọ",
+      "policy": "TRANSLATE_VI",
+      "category": "Food Type"
+    },
+    {
+      "source_term": "Seed",
+      "target_vi": "hạt giống",
+      "policy": "TRANSLATE_VI",
+      "category": "Food Type"
+    },
+    {
+      "source_term": "Fish",
+      "target_vi": "cá",
+      "policy": "TRANSLATE_VI",
+      "category": "Food Type"
+    },
+    {
+      "source_term": "Fruit",
+      "target_vi": "trái cây",
+      "policy": "TRANSLATE_VI",
+      "category": "Food Type"
+    },
+    {
+      "source_term": "Rodent",
+      "target_vi": "gặm nhấm",
+      "policy": "TRANSLATE_VI",
+      "category": "Food Type"
+    },
+    {
+      "source_term": "Nectar",
+      "target_vi": "mật hoa",
+      "policy": "TRANSLATE_VI",
+      "category": "Food Type"
+    }
+  ]
+}

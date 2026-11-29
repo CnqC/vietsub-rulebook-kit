@@ -1,0 +1,252 @@
+{
+  "game_title": "Splendor Duel",
+  "game_slug": "splendor-duel",
+  "version": "1.0",
+  "physical_card_lock": true,
+  "policy_notes": [
+    "Giữ nguyên tên tựa game Splendor Duel, bản mở rộng The Counterfeiters, tên tác giả Marc André, Bruno Cathala và nhà xuất bản SPACE Cowboys / Asmodee ở chế độ KEEP_ORIGINAL.",
+    "Giữ nguyên thuật ngữ đặc trưng Glassware và Counterfeiter khi đi kèm danh từ thẻ/token để đồng bộ với các bản mở rộng chính thức."
+  ],
+  "terms": [
+    {
+      "source_term": "Splendor Duel",
+      "target_vi": "Splendor Duel",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Game Title"
+    },
+    {
+      "source_term": "The Counterfeiters",
+      "target_vi": "The Counterfeiters",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Expansion Title"
+    },
+    {
+      "source_term": "SPACE Cowboys",
+      "target_vi": "SPACE Cowboys",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Publisher"
+    },
+    {
+      "source_term": "Glassware",
+      "target_vi": "Glassware",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Expansion Resource"
+    },
+    {
+      "source_term": "Token",
+      "target_vi": "token",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Component"
+    },
+    {
+      "source_term": "Game Rules",
+      "target_vi": "Luật Chơi",
+      "policy": "TRANSLATE_VI",
+      "category": "Document Heading"
+    },
+    {
+      "source_term": "Contents",
+      "target_vi": "THÀNH PHẦN",
+      "policy": "TRANSLATE_VI",
+      "category": "Section Heading"
+    },
+    {
+      "source_term": "Player Turn",
+      "target_vi": "LƯỢT NGƯỜI CHƠI",
+      "policy": "TRANSLATE_VI",
+      "category": "Section Heading"
+    },
+    {
+      "source_term": "Optional Actions",
+      "target_vi": "Hành động tùy chọn",
+      "policy": "TRANSLATE_VI",
+      "category": "Action Category"
+    },
+    {
+      "source_term": "Mandatory Action",
+      "target_vi": "Hành động bắt buộc",
+      "policy": "TRANSLATE_VI",
+      "category": "Action Category"
+    },
+    {
+      "source_term": "Card Abilities",
+      "target_vi": "KỸ NĂNG THẺ",
+      "policy": "TRANSLATE_VI",
+      "category": "Section Heading"
+    },
+    {
+      "source_term": "End of Player Turn",
+      "target_vi": "KẾT THÚC LƯỢT NGƯỜI CHƠI",
+      "policy": "TRANSLATE_VI",
+      "category": "Section Heading"
+    },
+    {
+      "source_term": "Glassware token",
+      "target_vi": "token Glassware",
+      "policy": "TRANSLATE_VI",
+      "category": "Expansion Component"
+    },
+    {
+      "source_term": "Purple tokens (Glassware)",
+      "target_vi": "token Tím (Glassware)",
+      "policy": "BILINGUAL_ANCHOR",
+      "category": "Expansion Component"
+    },
+    {
+      "source_term": "Counterfeiter card",
+      "target_vi": "thẻ Counterfeiter",
+      "policy": "TRANSLATE_VI",
+      "category": "Expansion Component"
+    },
+    {
+      "source_term": "Counterfeiter deck",
+      "target_vi": "chồng bài Counterfeiter",
+      "policy": "TRANSLATE_VI",
+      "category": "Expansion Component"
+    },
+    {
+      "source_term": "Royal card",
+      "target_vi": "thẻ Hoàng gia",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Jewel card",
+      "target_vi": "thẻ Trang sức",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Privilege",
+      "target_vi": "Đặc quyền",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Privilege scroll",
+      "target_vi": "cuộn Đặc quyền",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Use a Privilege",
+      "target_vi": "Sử dụng 1 Đặc quyền",
+      "policy": "TRANSLATE_VI",
+      "category": "Action"
+    },
+    {
+      "source_term": "Replenish the Game Board",
+      "target_vi": "Làm đầy lại Bàn chơi",
+      "policy": "TRANSLATE_VI",
+      "category": "Action"
+    },
+    {
+      "source_term": "Take up to 3 Gem and/or Pearl tokens",
+      "target_vi": "Lấy tối đa 3 token Đá quý và/hoặc Ngọc trai",
+      "policy": "TRANSLATE_VI",
+      "category": "Action"
+    },
+    {
+      "source_term": "Take 1 Gold token and reserve 1 Jewel card",
+      "target_vi": "Lấy 1 token Vàng và giữ trước 1 thẻ Trang sức",
+      "policy": "TRANSLATE_VI",
+      "category": "Action"
+    },
+    {
+      "source_term": "Purchase 1 Jewel card",
+      "target_vi": "Mua 1 thẻ Trang sức",
+      "policy": "TRANSLATE_VI",
+      "category": "Action"
+    },
+    {
+      "source_term": "Gem",
+      "target_vi": "Đá quý",
+      "policy": "TRANSLATE_VI",
+      "category": "Resource"
+    },
+    {
+      "source_term": "Pearl",
+      "target_vi": "Ngọc trai",
+      "policy": "TRANSLATE_VI",
+      "category": "Resource"
+    },
+    {
+      "source_term": "Gold",
+      "target_vi": "Vàng",
+      "policy": "TRANSLATE_VI",
+      "category": "Resource"
+    },
+    {
+      "source_term": "Board",
+      "target_vi": "bàn chơi",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Pyramid",
+      "target_vi": "kim tự tháp",
+      "policy": "TRANSLATE_VI",
+      "category": "Game Zone"
+    },
+    {
+      "source_term": "Bag",
+      "target_vi": "túi rút",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Victory tile",
+      "target_vi": "mảnh Chiến thắng",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Victory condition",
+      "target_vi": "điều kiện Chiến thắng",
+      "policy": "TRANSLATE_VI",
+      "category": "Mechanic"
+    },
+    {
+      "source_term": "Crown",
+      "target_vi": "Vương miện",
+      "policy": "TRANSLATE_VI",
+      "category": "Symbol"
+    },
+    {
+      "source_term": "Prestige points",
+      "target_vi": "điểm Uy tín",
+      "policy": "TRANSLATE_VI",
+      "category": "Scoring"
+    },
+    {
+      "source_term": "Bonus",
+      "target_vi": "Thưởng đá quý",
+      "policy": "TRANSLATE_VI",
+      "category": "Mechanic"
+    },
+    {
+      "source_term": "Reserve",
+      "target_vi": "giữ trước",
+      "policy": "TRANSLATE_VI",
+      "category": "Mechanic"
+    },
+    {
+      "source_term": "Reserved cards",
+      "target_vi": "thẻ giữ trước",
+      "policy": "TRANSLATE_VI",
+      "category": "Mechanic"
+    },
+    {
+      "source_term": "Ability",
+      "target_vi": "Kỹ năng",
+      "policy": "TRANSLATE_VI",
+      "category": "Mechanic"
+    },
+    {
+      "source_term": "Cost",
+      "target_vi": "Chi phí",
+      "policy": "TRANSLATE_VI",
+      "category": "Mechanic"
+    }
+  ]
+}

@@ -1,0 +1,409 @@
+{
+  "game_title": "The White Castle",
+  "game_slug": "the-white-castle",
+  "version": "1.0",
+  "physical_card_lock": true,
+  "policy_notes": [
+    "Giữ nguyên tựa game chính The White Castle, phụ đề bản mở rộng Matcha và các thuật ngữ văn hóa/lịch sử Nhật Bản đặc trưng (Daimyo, Samurai, Geisha, Chasen, Himeji, Harima, Sakai Tadazumi, Tokugawa, Shogun).",
+    "Đồng bộ 100% thuật ngữ xuyên suốt giữa bản cơ bản (The White Castle) và bản mở rộng (Matcha Expansion).",
+    "Khóa cứng tên tác giả, họa sĩ và nhà xuất bản (Shei S., Isra C., Joan Guardiet, Devir) ở chế độ KEEP_ORIGINAL."
+  ],
+  "terms": [
+    {
+      "source_term": "The White Castle",
+      "target_vi": "The White Castle",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Game Title"
+    },
+    {
+      "source_term": "Matcha",
+      "target_vi": "Matcha",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Expansion Title"
+    },
+    {
+      "source_term": "Devir",
+      "target_vi": "Devir",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Publisher"
+    },
+    {
+      "source_term": "Daimyo",
+      "target_vi": "Daimyo",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Cultural Term"
+    },
+    {
+      "source_term": "Geisha",
+      "target_vi": "Geisha",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Cultural Term"
+    },
+    {
+      "source_term": "Chasen",
+      "target_vi": "Chasen",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Cultural Term"
+    },
+    {
+      "source_term": "Tokugawa",
+      "target_vi": "Tokugawa",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Historical Proper Noun"
+    },
+    {
+      "source_term": "Sakai Tadazumi",
+      "target_vi": "Sakai Tadazumi",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Historical Proper Noun"
+    },
+    {
+      "source_term": "Himeji Castle",
+      "target_vi": "Lâu đài Himeji",
+      "policy": "TRANSLATE_VI",
+      "category": "Setting"
+    },
+    {
+      "source_term": "Personal Domain",
+      "target_vi": "Lãnh địa cá nhân",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Domain board",
+      "target_vi": "bảng Lãnh địa",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Main board",
+      "target_vi": "bảng chơi chính",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Clan",
+      "target_vi": "Gia tộc",
+      "policy": "TRANSLATE_VI",
+      "category": "Mechanic"
+    },
+    {
+      "source_term": "Clan member",
+      "target_vi": "thành viên Gia tộc",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Clan Points (CP)",
+      "target_vi": "Điểm Gia tộc (CP)",
+      "policy": "BILINGUAL_ANCHOR",
+      "category": "Scoring"
+    },
+    {
+      "source_term": "Clan Points",
+      "target_vi": "Điểm Gia tộc",
+      "policy": "TRANSLATE_VI",
+      "category": "Scoring"
+    },
+    {
+      "source_term": "Fan token",
+      "target_vi": "token Quạt",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Courtier",
+      "target_vi": "Quan thần",
+      "policy": "TRANSLATE_VI",
+      "category": "Unit"
+    },
+    {
+      "source_term": "Gardener",
+      "target_vi": "Người làm vườn",
+      "policy": "TRANSLATE_VI",
+      "category": "Unit"
+    },
+    {
+      "source_term": "Warrior",
+      "target_vi": "Chiến binh",
+      "policy": "TRANSLATE_VI",
+      "category": "Unit"
+    },
+    {
+      "source_term": "Bridge",
+      "target_vi": "Cây cầu",
+      "policy": "TRANSLATE_VI",
+      "category": "Board Location"
+    },
+    {
+      "source_term": "Coral die",
+      "target_vi": "xúc xắc cam san hô",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Black die",
+      "target_vi": "xúc xắc đen",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "White die",
+      "target_vi": "xúc xắc trắng",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Green die",
+      "target_vi": "xúc xắc xanh lá",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Outside the Walls",
+      "target_vi": "Ngoài Tường thành",
+      "policy": "TRANSLATE_VI",
+      "category": "Board Location"
+    },
+    {
+      "source_term": "The Well",
+      "target_vi": "Giếng nước",
+      "policy": "TRANSLATE_VI",
+      "category": "Board Location"
+    },
+    {
+      "source_term": "Training Yards",
+      "target_vi": "Sân huấn luyện",
+      "policy": "TRANSLATE_VI",
+      "category": "Board Location"
+    },
+    {
+      "source_term": "Yard tile",
+      "target_vi": "mảnh Sân tập",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Castle",
+      "target_vi": "Lâu đài",
+      "policy": "TRANSLATE_VI",
+      "category": "Board Location"
+    },
+    {
+      "source_term": "Steward's Floor",
+      "target_vi": "Tầng Quản gia",
+      "policy": "TRANSLATE_VI",
+      "category": "Board Location"
+    },
+    {
+      "source_term": "Diplomats' floor",
+      "target_vi": "Tầng Ngoại giao",
+      "policy": "TRANSLATE_VI",
+      "category": "Board Location"
+    },
+    {
+      "source_term": "Daimyo's room",
+      "target_vi": "phòng của Daimyo",
+      "policy": "TRANSLATE_VI",
+      "category": "Board Location"
+    },
+    {
+      "source_term": "Daimyo Seal",
+      "target_vi": "Ấn Daimyo",
+      "policy": "TRANSLATE_VI",
+      "category": "Resource"
+    },
+    {
+      "source_term": "Coin",
+      "target_vi": "Xu",
+      "policy": "TRANSLATE_VI",
+      "category": "Resource"
+    },
+    {
+      "source_term": "Resource",
+      "target_vi": "Tài nguyên",
+      "policy": "TRANSLATE_VI",
+      "category": "Resource"
+    },
+    {
+      "source_term": "Food",
+      "target_vi": "Lương thực",
+      "policy": "TRANSLATE_VI",
+      "category": "Resource"
+    },
+    {
+      "source_term": "Iron",
+      "target_vi": "Sắt",
+      "policy": "TRANSLATE_VI",
+      "category": "Resource"
+    },
+    {
+      "source_term": "Mother-of-Pearl",
+      "target_vi": "Xà cừ",
+      "policy": "TRANSLATE_VI",
+      "category": "Resource"
+    },
+    {
+      "source_term": "Lantern",
+      "target_vi": "Đèn lồng",
+      "policy": "TRANSLATE_VI",
+      "category": "Mechanic"
+    },
+    {
+      "source_term": "Lantern Area",
+      "target_vi": "Khu vực Đèn lồng",
+      "policy": "TRANSLATE_VI",
+      "category": "Game Zone"
+    },
+    {
+      "source_term": "Lantern Reward",
+      "target_vi": "Phần thưởng Đèn lồng",
+      "policy": "TRANSLATE_VI",
+      "category": "Mechanic"
+    },
+    {
+      "source_term": "Starting Resource card",
+      "target_vi": "thẻ Tài nguyên Khởi đầu",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Starting Action card",
+      "target_vi": "thẻ Hành động Khởi đầu",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Decree card",
+      "target_vi": "thẻ Sắc lệnh",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Steward card",
+      "target_vi": "thẻ Quản gia",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Diplomat card",
+      "target_vi": "thẻ Ngoại giao",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Plant Garden card",
+      "target_vi": "thẻ Vườn Cây",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Stone Garden card",
+      "target_vi": "thẻ Vườn Đá",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Heron",
+      "target_vi": "Chim Diệc",
+      "policy": "TRANSLATE_VI",
+      "category": "Mechanic"
+    },
+    {
+      "source_term": "Heron token",
+      "target_vi": "token Chim Diệc",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Turn Order track",
+      "target_vi": "thanh Thứ tự lượt",
+      "policy": "TRANSLATE_VI",
+      "category": "Board Track"
+    },
+    {
+      "source_term": "Passage of Time track",
+      "target_vi": "thanh Dòng Thời gian",
+      "policy": "TRANSLATE_VI",
+      "category": "Board Track"
+    },
+    {
+      "source_term": "Influence",
+      "target_vi": "Ảnh hưởng",
+      "policy": "TRANSLATE_VI",
+      "category": "Mechanic"
+    },
+    {
+      "source_term": "Social Climbing",
+      "target_vi": "Thăng tiến Xã hội",
+      "policy": "TRANSLATE_VI",
+      "category": "Mechanic"
+    },
+    {
+      "source_term": "Gate of Courtesy",
+      "target_vi": "Cổng Nghi lễ",
+      "policy": "TRANSLATE_VI",
+      "category": "Board Location"
+    },
+    {
+      "source_term": "Gardens",
+      "target_vi": "Khu vườn",
+      "policy": "TRANSLATE_VI",
+      "category": "Board Location"
+    },
+    {
+      "source_term": "Tea Garden",
+      "target_vi": "Trà viên",
+      "policy": "TRANSLATE_VI",
+      "category": "Expansion Location"
+    },
+    {
+      "source_term": "Tea House",
+      "target_vi": "Trà thất",
+      "policy": "TRANSLATE_VI",
+      "category": "Expansion Location"
+    },
+    {
+      "source_term": "Pond Overlook",
+      "target_vi": "Đài ngắm hồ",
+      "policy": "TRANSLATE_VI",
+      "category": "Expansion Location"
+    },
+    {
+      "source_term": "Ceremony tile",
+      "target_vi": "mảnh Trà đạo",
+      "policy": "TRANSLATE_VI",
+      "category": "Expansion Component"
+    },
+    {
+      "source_term": "Whisk",
+      "target_vi": "chổi đánh trà",
+      "policy": "TRANSLATE_VI",
+      "category": "Expansion Component"
+    },
+    {
+      "source_term": "Die tile",
+      "target_vi": "mảnh Xúc xắc",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Player aid card",
+      "target_vi": "thẻ Hỗ trợ người chơi",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Request an audience",
+      "target_vi": "Xin diện kiến",
+      "policy": "TRANSLATE_VI",
+      "category": "Action"
+    },
+    {
+      "source_term": "Common reserve",
+      "target_vi": "kho chung",
+      "policy": "TRANSLATE_VI",
+      "category": "Game Zone"
+    }
+  ]
+}

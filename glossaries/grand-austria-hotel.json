@@ -1,0 +1,379 @@
+{
+  "game_title": "Grand Austria Hotel",
+  "game_slug": "grand-austria-hotel",
+  "version": "1.0",
+  "physical_card_lock": true,
+  "policy_notes": [
+    "Giữ nguyên tựa game gốc Grand Austria Hotel, tên riêng tiếng Đức/Áo in trên bảng Phòng khiêu vũ và các thẻ Nhân vật lịch sử ở chế độ KEEP_ORIGINAL (Apollosaal, Goldener Strauß, Zum Sperl, Sophiensäle, Blumen-Säle, Johann Strauß, Sisi, Franz Joseph, Leopold).",
+    "Đồng bộ 100% thuật ngữ giữa bản cơ bản (Grand Austria Hotel) và bản mở rộng Let's Waltz!.",
+    "Đơn vị tiền tệ 'krone / krones' giữ nguyên là 'krone'. Thẻ Nhân viên (#1–#48) và thẻ Khách đặc biệt luôn giữ mã số tham chiếu (#XX) để tra cứu chính xác trên mọi phiên bản ngôn ngữ của thẻ vật lý."
+  ],
+  "terms": [
+    {
+      "source_term": "Grand Austria Hotel",
+      "target_vi": "Grand Austria Hotel",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Game Title"
+    },
+    {
+      "source_term": "Let's Waltz!",
+      "target_vi": "Let's Waltz! (Vũ Điệu Vienna!)",
+      "policy": "BILINGUAL_ANCHOR",
+      "category": "Expansion Title"
+    },
+    {
+      "source_term": "Lookout Games",
+      "target_vi": "Lookout Games",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Publisher"
+    },
+    {
+      "source_term": "Mayfair Games",
+      "target_vi": "Mayfair Games",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Publisher"
+    },
+    {
+      "source_term": "Leopold",
+      "target_vi": "Leopold",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Proper Noun"
+    },
+    {
+      "source_term": "Apollosaal",
+      "target_vi": "Apollosaal",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Physical Board Location"
+    },
+    {
+      "source_term": "Goldener Strauß",
+      "target_vi": "Goldener Strauß",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Physical Board Location"
+    },
+    {
+      "source_term": "Zum Sperl",
+      "target_vi": "Zum Sperl",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Physical Board Location"
+    },
+    {
+      "source_term": "Sophiensäle",
+      "target_vi": "Sophiensäle",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Physical Board Location"
+    },
+    {
+      "source_term": "Blumen-Säle",
+      "target_vi": "Blumen-Säle",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Physical Board Location"
+    },
+    {
+      "source_term": "Johann Strauß",
+      "target_vi": "Johann Strauß",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Physical Celebrity Tile"
+    },
+    {
+      "source_term": "Sisi",
+      "target_vi": "Sisi",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Physical Celebrity Tile"
+    },
+    {
+      "source_term": "Franz Joseph",
+      "target_vi": "Franz Joseph",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Physical Celebrity Tile"
+    },
+    {
+      "source_term": "Krone",
+      "target_vi": "krone",
+      "policy": "KEEP_ORIGINAL",
+      "category": "Currency"
+    },
+    {
+      "source_term": "Hotel board",
+      "target_vi": "bảng Khách sạn",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Game board",
+      "target_vi": "bàn chơi chính",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Action board",
+      "target_vi": "bảng Hành động",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Action space",
+      "target_vi": "ô Hành động",
+      "policy": "TRANSLATE_VI",
+      "category": "Board Area"
+    },
+    {
+      "source_term": "Turn Order tile",
+      "target_vi": "mảnh Thứ tự lượt",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Round",
+      "target_vi": "Vòng chơi",
+      "policy": "TRANSLATE_VI",
+      "category": "Game Structure"
+    },
+    {
+      "source_term": "Start Player",
+      "target_vi": "Người Đi Đầu",
+      "policy": "TRANSLATE_VI",
+      "category": "Mechanic"
+    },
+    {
+      "source_term": "Passing",
+      "target_vi": "Bỏ lượt",
+      "policy": "TRANSLATE_VI",
+      "category": "Mechanic"
+    },
+    {
+      "source_term": "Guest",
+      "target_vi": "Khách",
+      "policy": "TRANSLATE_VI",
+      "category": "Mechanic"
+    },
+    {
+      "source_term": "Guest card",
+      "target_vi": "thẻ Khách",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Café",
+      "target_vi": "Quán cà phê",
+      "policy": "TRANSLATE_VI",
+      "category": "Hotel Area"
+    },
+    {
+      "source_term": "Room",
+      "target_vi": "Phòng",
+      "policy": "TRANSLATE_VI",
+      "category": "Hotel Area"
+    },
+    {
+      "source_term": "Room tile",
+      "target_vi": "mảnh Phòng",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Occupied room",
+      "target_vi": "phòng đã có khách",
+      "policy": "TRANSLATE_VI",
+      "category": "Mechanic"
+    },
+    {
+      "source_term": "Prepared room",
+      "target_vi": "phòng đã chuẩn bị",
+      "policy": "TRANSLATE_VI",
+      "category": "Mechanic"
+    },
+    {
+      "source_term": "Kitchen",
+      "target_vi": "Nhà bếp",
+      "policy": "TRANSLATE_VI",
+      "category": "Hotel Area"
+    },
+    {
+      "source_term": "Dishes and drinks",
+      "target_vi": "món ăn và đồ uống",
+      "policy": "TRANSLATE_VI",
+      "category": "Resource"
+    },
+    {
+      "source_term": "Strudel",
+      "target_vi": "bánh strudel",
+      "policy": "TRANSLATE_VI",
+      "category": "Resource"
+    },
+    {
+      "source_term": "Cake",
+      "target_vi": "bánh kem",
+      "policy": "TRANSLATE_VI",
+      "category": "Resource"
+    },
+    {
+      "source_term": "Wine",
+      "target_vi": "rượu vang",
+      "policy": "TRANSLATE_VI",
+      "category": "Resource"
+    },
+    {
+      "source_term": "Coffee",
+      "target_vi": "cà phê",
+      "policy": "TRANSLATE_VI",
+      "category": "Resource"
+    },
+    {
+      "source_term": "Champagne",
+      "target_vi": "rượu sâm panh",
+      "policy": "TRANSLATE_VI",
+      "category": "Expansion Resource"
+    },
+    {
+      "source_term": "Champagne token",
+      "target_vi": "token rượu sâm panh",
+      "policy": "TRANSLATE_VI",
+      "category": "Expansion Component"
+    },
+    {
+      "source_term": "Money track",
+      "target_vi": "thanh Tiền",
+      "policy": "TRANSLATE_VI",
+      "category": "Board Track"
+    },
+    {
+      "source_term": "Victory Points (VP)",
+      "target_vi": "Điểm Chiến Thắng (VP)",
+      "policy": "BILINGUAL_ANCHOR",
+      "category": "Scoring"
+    },
+    {
+      "source_term": "Emperor",
+      "target_vi": "Hoàng đế",
+      "policy": "TRANSLATE_VI",
+      "category": "Mechanic"
+    },
+    {
+      "source_term": "Emperor track",
+      "target_vi": "thanh Hoàng đế",
+      "policy": "TRANSLATE_VI",
+      "category": "Board Track"
+    },
+    {
+      "source_term": "Emperor tile",
+      "target_vi": "mảnh Hoàng đế",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Emperor Scoring",
+      "target_vi": "Tính điểm Hoàng đế",
+      "policy": "TRANSLATE_VI",
+      "category": "Mechanic"
+    },
+    {
+      "source_term": "Politics card",
+      "target_vi": "thẻ Chính trị",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Objective card",
+      "target_vi": "thẻ Mục tiêu",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "Staff card",
+      "target_vi": "thẻ Nhân viên",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    },
+    {
+      "source_term": "One-time",
+      "target_vi": "một lần",
+      "policy": "TRANSLATE_VI",
+      "category": "Card Timing"
+    },
+    {
+      "source_term": "Once per round",
+      "target_vi": "mỗi vòng một lần",
+      "policy": "TRANSLATE_VI",
+      "category": "Card Timing"
+    },
+    {
+      "source_term": "Permanent",
+      "target_vi": "vĩnh viễn",
+      "policy": "TRANSLATE_VI",
+      "category": "Card Timing"
+    },
+    {
+      "source_term": "Final Scoring",
+      "target_vi": "Tính điểm Cuối ván",
+      "policy": "TRANSLATE_VI",
+      "category": "Scoring"
+    },
+    {
+      "source_term": "Vienna Ballrooms",
+      "target_vi": "Phòng Khiêu Vũ Vienna",
+      "policy": "TRANSLATE_VI",
+      "category": "Expansion Module"
+    },
+    {
+      "source_term": "Ballroom board",
+      "target_vi": "bảng Phòng khiêu vũ",
+      "policy": "TRANSLATE_VI",
+      "category": "Expansion Component"
+    },
+    {
+      "source_term": "Dancer",
+      "target_vi": "vũ công",
+      "policy": "TRANSLATE_VI",
+      "category": "Expansion Component"
+    },
+    {
+      "source_term": "Unique Hotels",
+      "target_vi": "Khách Sạn Độc Bản",
+      "policy": "TRANSLATE_VI",
+      "category": "Expansion Module"
+    },
+    {
+      "source_term": "Hotel entrance",
+      "target_vi": "lối vào khách sạn",
+      "policy": "TRANSLATE_VI",
+      "category": "Expansion Component"
+    },
+    {
+      "source_term": "Nobles",
+      "target_vi": "Quý tộc",
+      "policy": "TRANSLATE_VI",
+      "category": "Guest Category"
+    },
+    {
+      "source_term": "Artists",
+      "target_vi": "Nghệ sĩ",
+      "policy": "TRANSLATE_VI",
+      "category": "Guest Category"
+    },
+    {
+      "source_term": "Citizens",
+      "target_vi": "Thị dân",
+      "policy": "TRANSLATE_VI",
+      "category": "Guest Category"
+    },
+    {
+      "source_term": "Tourists",
+      "target_vi": "Du khách",
+      "policy": "TRANSLATE_VI",
+      "category": "Guest Category"
+    },
+    {
+      "source_term": "Occupancy Bonus",
+      "target_vi": "Thưởng Lấp Đầy Phòng",
+      "policy": "TRANSLATE_VI",
+      "category": "Mechanic"
+    },
+    {
+      "source_term": "Dustbin",
+      "target_vi": "Thùng rác",
+      "policy": "TRANSLATE_VI",
+      "category": "Component"
+    }
+  ]
+}

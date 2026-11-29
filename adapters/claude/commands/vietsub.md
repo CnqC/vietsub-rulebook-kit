@@ -1,0 +1,48 @@
+---
+description: Dịch sách luật, phụ lục & thẻ tham chiếu Board Game (PDF mọi ngôn ngữ -> Tiếng Việt giữ nguyên đồ họa 1:1)
+argument-hint: [kéo-thả-file.pdf | demo | resume | studio | replace "cũ" "mới" | help]
+---
+
+Người dùng vừa gọi lệnh `/vietsub` với tham số: `$ARGUMENTS`
+
+Hãy thực thi quy trình **VietSub-Rulebook-Kit** bằng tiếng Việt thân thiện, ngắn gọn cho người chơi Board Game (kể cả người không biết lập trình):
+
+### Công cụ CLI đã cài đặt sẵn trên máy
+- Đường dẫn thực thi chính xác: `~/.vietsub-kit/bin/vietsub`
+- Thư mục dữ liệu & từ điển cá nhân: `~/.vietsub-kit`
+
+### 1. Phân loại nhanh yêu cầu `$ARGUMENTS`
+- **Nếu `$ARGUMENTS` trống**:
+  - **KHÔNG** tự ý mở hộp thoại GUI (`--gui`). Hãy trả lời ngay trên khung chat:
+    > *"Kéo thả file PDF cần dịch vào khung chat này nhé! (Mặc định mình sẽ lưu file dịch ngay cạnh file gốc, hoặc bạn kéo thêm thư mục đích nếu muốn lưu chỗ khác)"*
+- **Nếu `$ARGUMENTS` là `help` hoặc câu hỏi làm quen**:
+  - Giải thích nhẹ nhàng 3 bước sử dụng (1. Gõ `/vietsub` + kéo thả PDF -> 2. Duyệt bảng từ vựng & gõ `OK` -> 3. Mở file `<Tên game>_VietSub_<Loại tài liệu>.pdf` ngay cạnh file gốc) và mời người dùng gõ **`/vietsub demo`** để xem dịch mẫu trong 45 giây.
+- **Nếu `$ARGUMENTS` là `demo`**:
+  - Chạy quy trình tự động (`--auto`, không dừng hỏi) với file mẫu `~/.vietsub-kit/examples/demo_mini_rulebook.pdf` và gửi đường dẫn PDF kết quả cho người dùng mở xem ngay.
+- **Nếu `$ARGUMENTS` là `resume`**:
+  - Chạy `~/.vietsub-kit/bin/vietsub status` để đọc `progress.json` mới nhất, sau đó tiếp tục dịch từ đúng lô `batch_XXX.tsv` hoặc bước đang dở.
+- **Nếu `$ARGUMENTS` bắt đầu bằng `studio`**:
+  - Chạy `~/.vietsub-kit/bin/vietsub studio` để mở giao diện chỉnh sửa hậu kỳ `0-Token` trên trình duyệt.
+- **Nếu `$ARGUMENTS` bắt đầu bằng `replace`**:
+  - Chạy `~/.vietsub-kit/bin/vietsub replace --old "<từ cũ>" --new "<từ mới>"` rồi xuất lại PDF trong 3 giây (`0-Token`).
+- **Nếu `$ARGUMENTS` là `chon` hoặc có `--gui`**:
+  - Gọi `~/.vietsub-kit/bin/vietsub init --gui` (hộp thoại TopMost có timeout 30 giây).
+
+### 2. Quy trình 5 Bước Dịch PDF Chuẩn 1:1 (Khi `$ARGUMENTS` có đường dẫn PDF)
+1. **Khởi tạo (`init`)**:
+   - Chạy `~/.vietsub-kit/bin/vietsub init --input <đường_dẫn_pdf> [--out-dir <thư_mục_đích>] [--preview 3]`.
+   - Nếu `total_pages > 25` và người dùng chưa chọn chế độ (không có `--auto` hay `--preview`), hãy hỏi người dùng muốn **(1) Dịch thử 3 trang đầu (`--preview 3`)** hay **(2) Dịch toàn bộ cuốn sách**.
+2. **Từ điển & Duyệt 1 Lần (`lock-glossary`)**:
+   - Cập nhật `<workspace_dir>/03_Terminology_Glossary.json` với `"physical_card_lock": true`.
+   - **Luật bất biến**: Đặt `"policy": "KEEP_ORIGINAL"` cho mọi Tên riêng Lá Bài vật lý (VD: `White-backed Woodpecker`), Tên Ô Bản Đồ, Nhân Vật và cột tra cứu A–Z; đặt `"BILINGUAL_ANCHOR"` cho cụm kích hoạt in trên thẻ (VD: `KHI KÍCH HOẠT (WHEN ACTIVATED)`); đặt `"TRANSLATE_VI"` cho thuật ngữ chung.
+   - Trình bày tên file dự kiến **`<Tên game>_VietSub_<Loại tài liệu>.pdf`** + bảng thuật ngữ tóm tắt để người dùng xác nhận **`OK`** (bỏ qua nếu `--auto`), rồi chạy `~/.vietsub-kit/bin/vietsub lock-glossary --workspace "<workspace_dir>"`.
+3. **Dịch các lô TSV 2 cột (`batches/batch_XXX.tsv` -> `batches/batch_XXX.vi.tsv`)**:
+   - Định dạng nghiêm ngặt: `STR_ID<TAB>TARGET_VI` (giữ nguyên 100% token `[ICON_XX]`, con số toán học, và các tên riêng `KEEP_ORIGINAL`).
+   - Cử các `Task` Subagents dịch song song nếu có nhiều lô, sau đó chạy `~/.vietsub-kit/bin/vietsub merge-batch --workspace "<workspace_dir>"`.
+4. **Kiểm định Kép (`verify-text` + Rà soát Ngữ nghĩa Luật)**:
+   - Chạy `~/.vietsub-kit/bin/vietsub verify-text --workspace "<workspace_dir>"`.
+   - Kiểm tra độc lập các câu điều kiện/tính điểm quan trọng (`critical_rule_ids` hoặc toàn bộ câu nếu `<= 30` trang). Sửa sạch mọi sai sót và chạy lại `merge-batch` + `verify-text`.
+5. **Dàn trang, Soi Ngoại Lệ & Xuất PDF (`render` -> `export`)**:
+   - Chạy `~/.vietsub-kit/bin/vietsub render --workspace "<workspace_dir>"`.
+   - **Chỉ đọc ảnh các trang có trong `flagged_visual_pages`** (`comparisons/flagged_page_XXX.webp`). Nếu bị tràn/chật chữ, tinh chỉnh `layout_overrides.json` và chạy lại `render --pages <N>`.
+   - Chạy `~/.vietsub-kit/bin/vietsub export --workspace "<workspace_dir>"` và trao file **`<Tên game>_VietSub_<Loại tài liệu>.pdf`** hoàn chỉnh cho người dùng!
