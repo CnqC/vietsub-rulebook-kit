@@ -1,0 +1,39 @@
+[build-system]
+requires = ["hatchling>=1.21.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "vietsub-rulebook-kit"
+version = "1.0.0"
+description = "Universal Agent-Native Board Game Rulebook Localization & PDF Reconstruction Engine (Any Language -> Vietnamese)"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [
+  { name = "Cao Nhat Quang (CnqC)" }
+]
+keywords = ["boardgame", "localization", "vietnamese", "pdf", "ai-agent", "claude", "codex", "antigravity"]
+dependencies = [
+  "pymupdf>=1.24.0",
+  "pillow>=10.0.0",
+  "opencv-python-headless>=4.8.0",
+  "numpy>=1.24.0",
+]
+
+[project.optional-dependencies]
+ocr = [
+  "rapidocr-onnxruntime>=1.3.0",
+]
+dev = [
+  "pytest>=8.0.0",
+]
+
+[project.scripts]
+vietsub = "vietsub_kit.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/vietsub_kit"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
