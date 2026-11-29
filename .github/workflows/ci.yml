@@ -1,0 +1,122 @@
+name: CI — Cross-OS Tests & Asset Validation
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate-assets:
+    name: Validate Glossaries, Fonts & Agent Adapters
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          python-version: "3.12"
+
+      - name: Install package
+        run: |
+          uv venv
+          uv pip install -e ".[dev]"
+
+      - name: Verify Glossaries, Vietnamese OFL Fonts & Agent Adapters
+        run: |
+          uv run python - << 'PY'
+          import glob, json
+          from pathlib import Path
+          try:
+              import pymupdf as fitz
+          except ImportError:
+              import fitz
+          from vietsub_kit.models import GlossaryDoc
+
+          # 1. Check all community glossaries
+          glossary_files = sorted(glob.glob("glossaries/*.json"))
+          assert len(glossary_files) >= 6, f"Expected >=6 glossaries, found {len(glossary_files)}"
+          for gf in glossary_files:
+              doc = GlossaryDoc.from_dict(json.loads(Path(gf).read_text(encoding="utf-8")))
+              assert doc.terms, f"Empty glossary: {gf}"
+
+          wingspan = GlossaryDoc.from_dict(json.loads(Path("glossaries/wingspan.json").read_text(encoding="utf-8")))
+          assert wingspan.physical_card_lock is True, "wingspan.json must keep physical_card_lock=True"
+
+          # 2. Check bundled OFL fonts support stacked Vietnamese diacritics
+          sample_vi = "CẬP NHẬT LƯỢT CHƠI: ă â đ ê ô ơ ư ậ ệ ể ữ ắ ỗ Đ"
+          required_fonts = [
+              "fonts/BeVietnamPro-Regular.ttf",
+              "fonts/BeVietnamPro-Bold.ttf",
+              "fonts/Lora-Regular.ttf",
+              "fonts/Oswald-Bold.ttf",
+          ]
+          for fp in required_fonts:
+              assert Path(fp).exists(), f"Missing bundled font: {fp}"
+              font = fitz.Font(fontfile=fp)
+              assert font.text_length(sample_vi, fontsize=12) > 50
+
+          # 3. Check Universal Agent Adapters & Offline Guide
+          required_files = [
+              "AGENTS.md",
+              "CLAUDE.md",
+              "Huong_Dan_Su_Dung.html",
+              "install.bat",
+              "install.ps1",
+              "install.sh",
+              "adapters/claude/commands/vietsub.md",
+              "adapters/claude/skills/vietsub/SKILL.md",
+              "adapters/antigravity/skills/vietsub/SKILL.md",
+              "adapters/codex/skills/vietsub/SKILL.md",
+              "adapters/cursor_windsurf/vietsub.mdc",
+              "adapters/single_agent/GROK_AND_CHAT.md",
+              "examples/demo_mini_rulebook.pdf",
+          ]
+          for rf in required_files:
+              assert Path(rf).exists(), f"Missing required project file: {rf}"
+          print("All glossaries, Vietnamese fonts, and multi-agent adapters verified!")
+          PY
+
+  test-matrix:
+    name: Pytest (${{ matrix.os }} · Python ${{ matrix.python-version }})
+    needs: validate-assets
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            python-version: "3.12"
+          - os: ubuntu-latest
+            python-version: "3.11"
+          - os: ubuntu-latest
+            python-version: "3.12"
+          - os: macos-latest
+            python-version: "3.12"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Create venv & install dependencies
+        run: |
+          uv venv --python ${{ matrix.python-version }}
+          uv pip install -e ".[dev]"
+
+      - name: Run CLI health check (vietsub doctor)
+        run: uv run vietsub doctor
+
+      - name: Run full pytest suite (Unit + E2E PDF Reconstruction)
+        run: uv run pytest -v

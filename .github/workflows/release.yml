@@ -1,0 +1,73 @@
+name: CD — Build Ready-To-Use ZIP & Publish GitHub Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Package & Publish Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          python-version: "3.12"
+
+      - name: Verify test suite before packaging
+        run: |
+          uv venv
+          uv pip install -e ".[dev]"
+          uv run pytest -v
+
+      - name: Build Python Wheel & Source Distribution
+        run: uv build
+
+      - name: Package Zero-Tech User Archive (VietSub-Rulebook-Kit-ReadyToUse.zip)
+        run: |
+          mkdir -p staging/vietsub-rulebook-kit
+          cp -r \
+            Huong_Dan_Su_Dung.html \
+            README.md \
+            LICENSE \
+            pyproject.toml \
+            install.bat \
+            install.ps1 \
+            install.sh \
+            AGENTS.md \
+            CLAUDE.md \
+            adapters \
+            fonts \
+            glossaries \
+            examples \
+            src \
+            staging/vietsub-rulebook-kit/
+          chmod +x staging/vietsub-rulebook-kit/install.sh
+          cd staging
+          zip -r ../dist/VietSub-Rulebook-Kit-ReadyToUse.zip vietsub-rulebook-kit/
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          body: |
+            ## 🎲 Bộ Công Cụ Dịch Rulebook Board Game Sang Tiếng Việt (`VietSub-Rulebook-Kit`)
+
+            ### 🚀 Dành cho người không biết lập trình (Tải về dùng ngay trong 3 bước):
+            1. Tải file **`VietSub-Rulebook-Kit-ReadyToUse.zip`** ở mục **Assets** bên dưới và giải nén ra máy.
+            2. Bấm đúp mở file **`Huong_Dan_Su_Dung.html`** để xem hướng dẫn trực quan, sau đó mở thư mục trong **Claude Code / Antigravity / Codex / Cursor** và gõ:
+               > `Cài đặt công cụ này vào máy giúp tôi` *(hoặc bấm đúp `install.bat` trên Windows)*.
+            3. Từ giờ ở bất kỳ đâu, chỉ cần gõ **`/vietsub`** và **kéo thả file PDF** vào khung chat để nhận lại file `<Tên game>_VietSub_<Loại tài liệu>.pdf`!
+          files: |
+            dist/VietSub-Rulebook-Kit-ReadyToUse.zip
+            dist/*.whl
+            dist/*.tar.gz
