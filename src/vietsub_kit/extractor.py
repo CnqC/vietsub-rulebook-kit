@@ -100,6 +100,7 @@ CANDIDATE_STOPWORDS = {
 }
 CAP_TERM_RE = re.compile(r"\b[A-Z][A-Za-z0-9'-]{2,}(?:\s+[A-Z][A-Za-z0-9'-]{2,}){0,2}\b")
 BULLET_START_RE = re.compile(r"^(?:[•●▪▸\-–—*]|\d+[\.\)]|[A-Z][\.\)])\s+")
+DOT_LEADER_LINE_RE = re.compile(r"(?:\.\s*){3,}\s*\d+")
 KNOWN_CATEGORIES = {"BODY", "HEADING", "CALLOUT", "TABLE_CELL", "CARD_NAME", "PROPER_NOUN_INDEX"}
 
 
@@ -177,6 +178,16 @@ def _union_bbox(a: BBoxPt, b: BBoxPt) -> BBoxPt:
     x1 = max(a.x1, b.x1)
     y1 = max(a.y1, b.y1)
     return BBoxPt(x=x0, y=y0, width=x1 - x0, height=y1 - y0)
+
+
+def _intersection_area(a: BBoxPt, b: BBoxPt) -> float:
+    ix0 = max(a.x, b.x)
+    iy0 = max(a.y, b.y)
+    ix1 = min(a.x1, b.x1)
+    iy1 = min(a.y1, b.y1)
+    if ix1 <= ix0 or iy1 <= iy0:
+        return 0.0
+    return (ix1 - ix0) * (iy1 - iy0)
 
 
 def _collect_image_and_drawing_rects(page: fitz.Page) -> tuple[list[BBoxPt], list[BBoxPt]]:
@@ -354,11 +365,18 @@ def _extract_page_logical_blocks(
     mockup_zones: list[BBoxPt],
     assets_dir: Path,
     page_rgb: np.ndarray,
+    image_rects: list[BBoxPt] | None = None,
 ) -> list[dict[str, Any]]:
     """Extract, icon-splice, and group text lines into clean logical blocks outside mockup zones."""
     all_small_graphics = [
         g for g in collect_page_small_graphics(page) if not is_inside_mockup_zone(g, mockup_zones)
     ]
+    page_area = max(1.0, float(page.rect.width) * float(page.rect.height))
+    obstacle_rects: list[BBoxPt] = list(mockup_zones)
+    if image_rects:
+        for ir in image_rects:
+            if 800.0 <= ir.area() < 0.45 * page_area:
+                obstacle_rects.append(ir)
 
     # Step 1: Collect raw lines outside protected mockup zones
     raw_lines: list[dict[str, Any]] = []
@@ -512,19 +530,23 @@ def _extract_page_logical_blocks(
     if not enriched_lines:
         return []
 
-    # Step 4: Group lines belonging to the same column/paragraph block (robust to multi-column Y interleaving)
+    # Step 4: Group lines belonging to the same column/paragraph block (robust to multi-column Y interleaving,
+    # dot-leader index/TOC rows, and text wrapping around floating cards/illustrations)
     enriched_lines.sort(key=lambda r: (r["orig_block"], r["bbox"].y, r["bbox"].x))
     grouped_blocks: list[dict[str, Any]] = []
 
     for ln in enriched_lines:
         starts_new_bullet = bool(BULLET_START_RE.match(ln["text"]))
+        is_dot_leader_ln = bool(DOT_LEADER_LINE_RE.search(ln["text"]))
         matched_grp: dict[str, Any] | None = None
 
-        if not starts_new_bullet:
+        if not starts_new_bullet and not is_dot_leader_ln:
             for cand_grp in reversed(grouped_blocks):
                 if cand_grp["orig_block"] != ln["orig_block"]:
                     break
                 prev_ln = cand_grp["lines"][-1]
+                if DOT_LEADER_LINE_RE.search(prev_ln["text"]):
+                    continue
                 v_gap = ln["bbox"].y - prev_ln["bbox"].y1
                 same_style = (
                     abs(ln["font_size_pt"] - prev_ln["font_size_pt"]) <= 0.8
@@ -537,9 +559,36 @@ def _extract_page_logical_blocks(
                     min(ln["bbox"].x1, cand_grp["bbox"].x1) - max(ln["bbox"].x, cand_grp["bbox"].x)
                 ) > 4.0
                 tight_leading = -2.5 <= v_gap <= max(prev_ln["font_size_pt"] * 0.72, 6.0)
-                if same_style and horiz_overlap and tight_leading:
-                    matched_grp = cand_grp
-                    break
+                if not (same_style and horiz_overlap and tight_leading):
+                    continue
+
+                # Split paragraphs that wrap around floating cards/illustrations instead of forming an L-shaped collision box
+                left_jump = abs(ln["bbox"].x - prev_ln["bbox"].x)
+                if left_jump >= max(24.0, prev_ln["font_size_pt"] * 2.2):
+                    continue
+
+                grp_max_x1 = max(l["bbox"].x1 for l in cand_grp["lines"])
+                if len(cand_grp["lines"]) >= 2 and (ln["bbox"].x1 - grp_max_x1) >= 30.0:
+                    continue
+
+                if obstacle_rects:
+                    cand_union = _union_bbox(cand_grp["bbox"], ln["bbox"])
+                    hits_new_obstacle = False
+                    for obs in obstacle_rects:
+                        u_ov = _intersection_area(cand_union, obs)
+                        if u_ov > 25.0:
+                            base_ov = max(
+                                _intersection_area(cand_grp["bbox"], obs),
+                                _intersection_area(ln["bbox"], obs),
+                            )
+                            if u_ov > base_ov + 25.0:
+                                hits_new_obstacle = True
+                                break
+                    if hits_new_obstacle:
+                        continue
+
+                matched_grp = cand_grp
+                break
 
         if matched_grp is not None:
             matched_grp["lines"].append(ln)
@@ -553,20 +602,71 @@ def _extract_page_logical_blocks(
                 }
             )
 
-    # Step 5: Materialize block attributes (text join, alignment, halo detection)
+    # Step 5: Materialize block attributes (text join, column-aware alignment, halo detection)
     page_width = float(page.rect.width)
+    # Estimate body text column intervals so column-centered headings (e.g. left/right half of a 2-col spread) are recognized
+    body_cols: list[tuple[float, float]] = []
+    for grp in grouped_blocks:
+        gb = grp["bbox"]
+        if len(grp["lines"]) >= 2 and gb.width >= page_width * 0.28:
+            merged_col = False
+            for idx_c, (cl, cr) in enumerate(body_cols):
+                if abs(gb.x - cl) <= 22.0 and abs(gb.x1 - cr) <= 28.0:
+                    body_cols[idx_c] = (min(cl, gb.x), max(cr, gb.x1))
+                    merged_col = True
+                    break
+            if not merged_col:
+                body_cols.append((gb.x, gb.x1))
+
     out_blocks: list[dict[str, Any]] = []
     for grp in grouped_blocks:
         lines = grp["lines"]
         bbox = grp["bbox"]
         first = lines[0]
 
-        # Join wrapped lines cleanly (de-hyphenating end-of-line word splits when lowercase continues)
+        # Infer text alignment first (also guides multi-line credit joins)
+        alignment = "left"
+        if len(lines) >= 2:
+            lefts = [l["bbox"].x for l in lines]
+            rights = [l["bbox"].x1 for l in lines]
+            centers = [(l["bbox"].x + l["bbox"].x1) * 0.5 for l in lines]
+            left_spread = max(lefts) - min(lefts)
+            center_spread = max(centers) - min(centers)
+            right_spread = max(rights) - min(rights)
+            is_bullet_or_num = bool(BULLET_START_RE.match(lines[0]["text"]))
+            if not is_bullet_or_num and center_spread <= 3.0 and left_spread > 4.0:
+                alignment = "center"
+            elif not is_bullet_or_num and right_spread <= 2.5 and left_spread > 4.0:
+                alignment = "right"
+        else:
+            box_center = bbox.x + bbox.width * 0.5
+            if bbox.x > page_width * 0.12 and abs(box_center - page_width * 0.5) <= page_width * 0.05:
+                alignment = "center"
+            elif first["font_size_pt"] >= 12.0 or first["text"].isupper():
+                for cl, cr in body_cols:
+                    col_w = cr - cl
+                    if col_w >= page_width * 0.28 and bbox.x >= cl + 16.0 and bbox.x1 <= cr - 16.0:
+                        col_cx = (cl + cr) * 0.5
+                        if abs(box_center - col_cx) <= 14.0:
+                            alignment = "center"
+                            break
+
+        # Join wrapped lines cleanly (de-hyphenating end-of-line word splits when lowercase continues;
+        # preserve newline between centered "Role: Name" credit rows)
         joined = lines[0]["text"]
         all_icons: list[InlineIconRef] = list(lines[0]["inline_icons"])
-        for nxt_ln in lines[1:]:
+        for prev_l, nxt_ln in zip(lines, lines[1:]):
             nxt_txt = nxt_ln["text"]
-            if (
+            is_credit_pair = (
+                alignment == "center"
+                and ":" in prev_l["text"]
+                and ":" in nxt_txt
+                and len(prev_l["text"]) <= 60
+                and len(nxt_txt) <= 60
+            )
+            if is_credit_pair:
+                joined = f"{joined}\n{nxt_txt}"
+            elif (
                 joined.endswith("-")
                 and len(joined) >= 2
                 and joined[-2].isalpha()
@@ -577,24 +677,6 @@ def _extract_page_logical_blocks(
             else:
                 joined = f"{joined} {nxt_txt}"
             all_icons.extend(nxt_ln["inline_icons"])
-
-        # Infer text alignment
-        alignment = "left"
-        if len(lines) >= 2:
-            lefts = [l["bbox"].x for l in lines]
-            rights = [l["bbox"].x1 for l in lines]
-            centers = [(l["bbox"].x + l["bbox"].x1) * 0.5 for l in lines]
-            left_spread = max(lefts) - min(lefts)
-            center_spread = max(centers) - min(centers)
-            right_spread = max(rights) - min(rights)
-            if center_spread <= 3.0 and left_spread > 4.0:
-                alignment = "center"
-            elif right_spread <= 2.5 and left_spread > 4.0:
-                alignment = "right"
-        else:
-            box_center = bbox.x + bbox.width * 0.5
-            if bbox.x > page_width * 0.12 and abs(box_center - page_width * 0.5) <= page_width * 0.05:
-                alignment = "center"
 
         needs_halo = _sample_dark_bg_needs_halo(page_rgb, bbox, first["text_rgb"])
 
@@ -845,6 +927,7 @@ def extract_pdf(
                 mockup_zones=mockup_zones,
                 assets_dir=assets_dir,
                 page_rgb=page_rgb,
+                image_rects=image_rects,
             )
 
             if not logical_blocks and page_kind == "SCAN":
