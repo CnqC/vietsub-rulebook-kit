@@ -371,11 +371,12 @@ def _extract_page_logical_blocks(
     all_small_graphics = [
         g for g in collect_page_small_graphics(page) if not is_inside_mockup_zone(g, mockup_zones)
     ]
-    page_area = max(1.0, float(page.rect.width) * float(page.rect.height))
+    # Use trimmed mockup_zones + compact vector/raster icons (excluding bloated shadow wrappers) as wrap obstacles
     obstacle_rects: list[BBoxPt] = list(mockup_zones)
     if image_rects:
+        page_area = max(1.0, float(page.rect.width) * float(page.rect.height))
         for ir in image_rects:
-            if 800.0 <= ir.area() < 0.45 * page_area:
+            if 600.0 <= ir.area() < 4000.0 and not any(mz.contains(ir, tolerance=4.0) for mz in mockup_zones):
                 obstacle_rects.append(ir)
 
     # Step 1: Collect raw lines outside protected mockup zones
@@ -419,6 +420,9 @@ def _extract_page_logical_blocks(
             dom = max(non_ws_spans, key=lambda s: len(str(s.get("text", "")).strip()))
             f_name = str(dom.get("font", "Helvetica"))
             f_size = float(dom.get("size", 10.0))
+            if f_size < 5.0:
+                # Skip microscopic miniature card/board thumbnail labels (< 5pt) in setup diagrams
+                continue
             f_flags = int(dom.get("flags", 0))
             c_rgb = _color_int_to_rgb(int(dom.get("color", 0)))
             rot_deg = _compute_rotation_deg(ln.get("dir"))
@@ -576,12 +580,12 @@ def _extract_page_logical_blocks(
                     hits_new_obstacle = False
                     for obs in obstacle_rects:
                         u_ov = _intersection_area(cand_union, obs)
-                        if u_ov > 25.0:
+                        if u_ov > 80.0:
                             base_ov = max(
                                 _intersection_area(cand_grp["bbox"], obs),
                                 _intersection_area(ln["bbox"], obs),
                             )
-                            if u_ov > base_ov + 25.0:
+                            if u_ov > base_ov + 80.0:
                                 hits_new_obstacle = True
                                 break
                     if hits_new_obstacle:

@@ -55,8 +55,12 @@ def _load_blocks_by_page(ws_dir: Path) -> dict[int, list[TextBlockRecord]]:
 def _is_protected(bbox: BBoxPt, protected_zones: list[BBoxPt]) -> bool:
     if bbox.area() <= 0.0:
         return True
+    cx = bbox.x + bbox.width * 0.5
+    cy = bbox.y + bbox.height * 0.5
     for pz in protected_zones:
         if pz.contains(bbox, tolerance=2.0):
+            return True
+        if pz.x <= cx <= pz.x1 and pz.y <= cy <= pz.y1:
             return True
         if bbox.intersects(pz):
             ix0 = max(bbox.x, pz.x)
@@ -64,7 +68,7 @@ def _is_protected(bbox: BBoxPt, protected_zones: list[BBoxPt]) -> bool:
             ix1 = min(bbox.x1, pz.x1)
             iy1 = min(bbox.y1, pz.y1)
             inter_area = max(0.0, ix1 - ix0) * max(0.0, iy1 - iy0)
-            if inter_area >= 0.30 * bbox.area():
+            if inter_area >= 0.45 * bbox.area():
                 return True
     return False
 
