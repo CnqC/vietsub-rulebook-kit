@@ -326,7 +326,24 @@ def cmd_render(args: argparse.Namespace) -> int:
     elif state.preview_pages:
         page_numbers = list(range(1, state.preview_pages + 1))
 
-    cleaned_pdf = clean_pdf_pages(input_pdf=input_pdf, ws_dir=ws_dir, page_numbers=page_numbers)
+    cleaned_pdf = ws_dir / "cleaned_base.pdf"
+    idx_path = ws_dir / "cleaned_pages_index.json"
+    needs_clean = bool(getattr(args, "reclean", False)) or (not cleaned_pdf.exists())
+    if not needs_clean and idx_path.exists():
+        try:
+            existing_pnos = set(int(p) for p in json.loads(idx_path.read_text(encoding="utf-8")).get("page_numbers", []))
+            if page_numbers is not None and not set(page_numbers).issubset(existing_pnos):
+                needs_clean = True
+            elif page_numbers is None and len(existing_pnos) < state.total_pages:
+                needs_clean = True
+        except Exception:
+            needs_clean = True
+
+    if needs_clean:
+        # Always clean the full active page set (or preview set) so partial `--pages` never truncates cleaned_base.pdf
+        clean_target_pages = list(range(1, state.preview_pages + 1)) if state.preview_pages else None
+        cleaned_pdf = clean_pdf_pages(input_pdf=input_pdf, ws_dir=ws_dir, page_numbers=clean_target_pages)
+
     fonts_dir = get_bundled_root() / "fonts"
     render_report = render_localized_pages(
         cleaned_pdf=cleaned_pdf,
@@ -548,6 +565,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_ren = sub.add_parser("render", help="Xóa chữ gốc, dàn chữ Tiếng Việt & lọc trang cần soi Vision QA")
     p_ren.add_argument("--workspace", "-w", default=None)
     p_ren.add_argument("--pages", default=None, help="Danh sách trang cần render lại, VD: 1,3,5")
+    p_ren.add_argument("--reclean", action="store_true", help="Tái xóa chữ gốc (tạo lại cleaned_base.pdf) trước khi dàn trang")
 
     p_exp = sub.add_parser("export", help="Đóng gói file PDF Tiếng Việt cuối cùng (nén ảnh + chống lỗi Sandbox)")
     p_exp.add_argument("--workspace", "-w", default=None)

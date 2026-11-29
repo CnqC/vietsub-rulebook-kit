@@ -56,37 +56,80 @@ def resolve_non_colliding_path(out_dir: Path, filename: str) -> Path:
         version += 1
 
 
+def _matches_any_keyword(text: str, keywords: tuple[str, ...]) -> bool:
+    for kw in keywords:
+        if re.search(rf"(?<![a-z0-9]){re.escape(kw)}(?![a-z0-9])", text, re.IGNORECASE):
+            return True
+    return False
+
+
+_CALLOUT_OR_URL_RE = re.compile(
+    r"(?:https?://|www\.|\.[a-z]{2,4}\b|^\s*(?:stop|note|warning|important|caution|read\s+this|if\s+you|how\s+to|and\s+watch|designed\s+by|illustrated\s+by|components|setup|contents|table\s+of\s+contents|credits)\b)",
+    re.IGNORECASE,
+)
+_GENERIC_HEADERS = {
+    "rulebook",
+    "rules",
+    "overview",
+    "introduction",
+    "components",
+    "appendix",
+    "glossary",
+    "index",
+    "player aid",
+    "reference",
+    "stop",
+    "warning",
+    "note",
+    "notes",
+    "credits",
+    "contents",
+}
+
+
 def infer_game_and_doctype(page1_texts: list[str], pdf_stem: str, page_count: int) -> tuple[str, str]:
     """Heuristically infer clean Game Title & Document Type from Page 1 text and filename."""
-    combined_sample = " ".join([pdf_stem.replace("_", " "), *page1_texts[:15]]).lower()
+    stem_normalized = pdf_stem.replace("_", " ").replace("-", " ")
+    page1_sample = " ".join(page1_texts[:15])
+    combined_sample = f"{stem_normalized} {page1_sample}"
 
     detected_type = "Rulebook"
     for doc_label, keywords in KNOWN_DOC_TYPES:
-        if any(kw in combined_sample for kw in keywords):
+        if _matches_any_keyword(combined_sample, keywords):
             detected_type = doc_label
             break
     else:
         if page_count <= 2:
             detected_type = "Player Aid"
 
-    # Infer game title: prefer clean prominent title line on page 1, else clean filename stem
+    # Clean filename stem: strip doc-type/version tokens & standalone (YYYY) edition years
     noise_patterns = re.compile(
-        r"\b(rulebook|rules|eng|en|fr|de|jp|compressed|final|print|v\d+|r\d+|pdf)\b",
+        r"\(\s*(?:19|20)\d{2}\s*\)|\b(rulebook|rules|appendix|glossary|player\s+aid|eng|en|fr|de|jp|compressed|final|print|v\d+|r\d+|pdf)\b",
         re.IGNORECASE,
     )
-    cleaned_stem = noise_patterns.sub(" ", pdf_stem.replace("_", " ").replace("-", " "))
+    cleaned_stem = noise_patterns.sub(" ", stem_normalized)
     cleaned_stem = MULTI_SPACE_RE.sub(" ", cleaned_stem).strip(" ()-")
 
     for line in page1_texts[:6]:
         candidate = MULTI_SPACE_RE.sub(" ", line).strip()
-        if 3 <= len(candidate) <= 48 and not candidate.lower().startswith(("designed by", "components", "setup")):
-            # Handle spaced-out display titles like "W I N G S P A N"
-            if re.fullmatch(r"(?:[A-Z]\s+){3,}[A-Z]", candidate):
-                candidate = candidate.replace(" ", "").title()
-            elif candidate.isupper() and len(candidate) > 4:
-                candidate = candidate.title()
-            if candidate.lower() not in {"rulebook", "rules", "overview", "introduction", "components"}:
-                return (sanitize_filename_part(candidate, cleaned_stem or "BoardGame"), detected_type)
+        if not (3 <= len(candidate) <= 48):
+            continue
+        # Reject callout sentences, punctuation-ended blurbs, URLs, and generic section titles
+        if candidate[-1] in "!?.:;," or _CALLOUT_OR_URL_RE.search(candidate):
+            continue
+        # Handle spaced-out display titles like "W I N G S P A N" before word-count checks
+        if re.fullmatch(r"(?:[A-Z]\s+){3,}[A-Z]", candidate):
+            candidate = candidate.replace(" ", "").title()
+        elif candidate.isupper() and len(candidate) > 4:
+            candidate = candidate.title()
+        if len(candidate.split()) > 6:
+            continue
+        # Reject lowercase prose fragments (e.g. "and watch a video")
+        alpha_words = [w.strip("()'\"“”") for w in candidate.split() if any(ch.isalpha() for ch in w)]
+        if alpha_words and not alpha_words[0][0].isupper():
+            continue
+        if candidate.lower() not in _GENERIC_HEADERS:
+            return (sanitize_filename_part(candidate, cleaned_stem or "BoardGame"), detected_type)
 
     title_fallback = cleaned_stem.title() if cleaned_stem.isupper() else (cleaned_stem or "BoardGame")
     return (sanitize_filename_part(title_fallback, "BoardGame"), detected_type)
