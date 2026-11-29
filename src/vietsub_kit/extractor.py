@@ -416,8 +416,24 @@ def _extract_page_logical_blocks(
             if is_inside_mockup_zone(l_bbox, mockup_zones):
                 continue
 
-            # Dominant span (longest trimmed text) determines font style
+            # Dominant span determines font style; for "Lead-in: body text" mixed lines, prefer the body continuation
+            # span so line 1 stays at body size/color and merges naturally with continuation lines below.
             dom = max(non_ws_spans, key=lambda s: len(str(s.get("text", "")).strip()))
+            if len(non_ws_spans) >= 2:
+                first_txt = str(non_ws_spans[0].get("text", "")).strip()
+                first_size = float(non_ws_spans[0].get("size", 10.0))
+                if first_txt.endswith(":") or (":" in first_txt and len(first_txt) <= 40):
+                    body_tail = [
+                        s
+                        for s in non_ws_spans[1:]
+                        if len(str(s.get("text", "")).strip()) >= 4
+                        and (
+                            float(s.get("size", 10.0)) <= first_size - 0.8
+                            or int(s.get("color", 0)) != int(non_ws_spans[0].get("color", 0))
+                        )
+                    ]
+                    if body_tail:
+                        dom = max(body_tail, key=lambda s: len(str(s.get("text", "")).strip()))
             f_name = str(dom.get("font", "Helvetica"))
             f_size = float(dom.get("size", 10.0))
             if f_size < 5.0:

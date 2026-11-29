@@ -17,6 +17,7 @@ from vietsub_kit.models import BBoxPt, InlineIconRef, JobState, PageInfo, TextBl
 from vietsub_kit.workspace import get_bundled_root, save_job_state
 
 ICON_TOKEN_RE = re.compile(r"(\[ICON_[A-Za-z0-9_.-]+\])")
+DOT_LEADER_SPLIT_RE = re.compile(r"^(.*?\S)\s*(?:\.\s*){3,}(\S.*)$")
 AUTO_FIT_SCALES: tuple[float, ...] = (1.00, 0.96, 0.92, 0.88, 0.84)
 LINE_HEIGHT_RATIO = 1.24
 WRAP_WIDTH_SLACK = 1.04
@@ -519,6 +520,11 @@ def _render_single_block(
         if (is_rotated and not is_vertical_banner)
         else AUTO_FIT_SCALES
     )
+
+    # Re-synthesize dot-leader counts dynamically for Index / TOC rows so wider Vietnamese fonts stay on 1 crisp line
+    dot_match = None if "\n" in target_text else DOT_LEADER_SPLIT_RE.match(target_text.strip())
+    effective_target_text = target_text
+
     chosen_scale = fit_scales[-1]
     chosen_lines: list[WrappedLine] = []
     chosen_fs = max(4.5, block.font_size_pt * user_font_scale * chosen_scale)
@@ -528,8 +534,19 @@ def _render_single_block(
     for scale in fit_scales:
         fs = max(4.5, block.font_size_pt * user_font_scale * scale)
         icon_scale = min(1.0, user_font_scale * scale)
+        candidate_text = effective_target_text
+        if dot_match is not None:
+            left_part, right_part = dot_match.group(1).strip(), dot_match.group(2).strip()
+            w_left = float(font.text_length(left_part, fontsize=fs))
+            w_right = float(font.text_length(" " + right_part, fontsize=fs))
+            dot_unit = " ."
+            w_dot = max(1.0, float(font.text_length(dot_unit, fontsize=fs)))
+            avail_dots = (flow_w * 0.98) - w_left - w_right
+            if avail_dots >= w_dot * 2:
+                n_dots = max(2, int(avail_dots // w_dot))
+                candidate_text = f"{left_part}{dot_unit * n_dots} {right_part}"
         lines, horiz_over = _wrap_text_and_icons(
-            target_text=target_text,
+            target_text=candidate_text,
             font=font,
             fontsize=fs,
             max_line_width=max_line_w,
