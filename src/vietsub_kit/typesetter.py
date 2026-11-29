@@ -142,8 +142,12 @@ def _resolve_icon_asset_path(ws_dir: Path, icon_ref: InlineIconRef) -> Path | No
 def _is_protected(bbox: BBoxPt, protected_zones: list[BBoxPt]) -> bool:
     if bbox.area() <= 0.0:
         return True
+    cx = bbox.x + bbox.width * 0.5
+    cy = bbox.y + bbox.height * 0.5
     for pz in protected_zones:
         if pz.contains(bbox, tolerance=2.0):
+            return True
+        if pz.x <= cx <= pz.x1 and pz.y <= cy <= pz.y1:
             return True
         if bbox.intersects(pz):
             ix0 = max(bbox.x, pz.x)
@@ -151,9 +155,123 @@ def _is_protected(bbox: BBoxPt, protected_zones: list[BBoxPt]) -> bool:
             ix1 = min(bbox.x1, pz.x1)
             iy1 = min(bbox.y1, pz.y1)
             inter_area = max(0.0, ix1 - ix0) * max(0.0, iy1 - iy0)
-            if inter_area >= 0.30 * bbox.area():
+            if inter_area >= 0.45 * bbox.area():
                 return True
     return False
+
+
+def _infer_page_columns(page_blocks: list[TextBlockRecord], page_w: float) -> list[tuple[float, float]]:
+    """Infer body text column (left_x, right_x) intervals from multi-line paragraphs on the page."""
+    cols: list[tuple[float, float]] = []
+    for blk in page_blocks:
+        bb = blk.bbox_pt
+        if abs(blk.rotation_deg) > 1.0:
+            continue
+        if bb.height > blk.font_size_pt * 1.8 and bb.width >= page_w * 0.25:
+            merged = False
+            for idx, (cl, cr) in enumerate(cols):
+                if abs(bb.x - cl) <= 22.0 and abs(bb.x1 - cr) <= 28.0:
+                    cols[idx] = (min(cl, bb.x), max(cr, bb.x1))
+                    merged = True
+                    break
+            if not merged:
+                cols.append((bb.x, bb.x1))
+    cols.sort(key=lambda c: c[0])
+    return cols
+
+
+def _compute_safe_single_line_bounds(
+    block: TextBlockRecord,
+    target_text: str,
+    align: str,
+    font: fitz.Font,
+    icon_lookup: dict[str, InlineIconRef],
+    page_w: float,
+    page_blocks: list[TextBlockRecord],
+    protected_zones: list[BBoxPt],
+    body_cols: list[tuple[float, float]],
+) -> tuple[float, float, str]:
+    """Safely expand tight single-line English bboxes (condensed headings, bullets, dates, page numbers)
+    into available column whitespace without colliding with adjacent blocks or mockup zones."""
+    bb = block.bbox_pt
+    orig_x, orig_w = bb.x, bb.width
+
+    if abs(block.rotation_deg) > 1.0 or "\n" in target_text:
+        return orig_x, orig_w, align
+    if bb.height > block.font_size_pt * 1.65:
+        return orig_x, orig_w, align
+
+    # Measure required single-line width at scale=1.0
+    atoms = _tokenize_paragraph(target_text.strip(), font, block.font_size_pt, 1.0, icon_lookup)
+    space_w = float(font.text_length(" ", fontsize=block.font_size_pt))
+    needed_w = 0.0
+    for idx_a, a in enumerate(atoms):
+        needed_w += (space_w if (idx_a > 0 and a.space_before) else 0.0) + a.width_pt
+
+    if needed_w <= orig_w * WRAP_WIDTH_SLACK:
+        return orig_x, orig_w, align
+
+    margin_x = max(14.0, min(27.0, page_w * 0.04))
+    safe_left = margin_x
+    safe_right = page_w - margin_x
+    blk_cx = orig_x + orig_w * 0.5
+
+    # Constrain within the containing body column (unless the block spans across columns / page center)
+    col_bounds: tuple[float, float] | None = None
+    for cl, cr in body_cols:
+        if orig_x >= cl - 14.0 and bb.x1 <= cr + 14.0 and (cl - 10.0) <= blk_cx <= (cr + 10.0):
+            col_bounds = (cl, cr)
+            break
+
+    if col_bounds is not None:
+        safe_left = max(safe_left, col_bounds[0] - 4.0)
+        safe_right = min(safe_right, col_bounds[1] + 8.0)
+
+    # Clip tightly against any same-row text block or protected mockup zone
+    row_y0 = bb.y - 2.0
+    row_y1 = bb.y1 + 2.0
+    obstacles: list[BBoxPt] = [
+        ob.bbox_pt for ob in page_blocks if ob.block_id != block.block_id
+    ] + list(protected_zones)
+
+    for obs in obstacles:
+        if obs.y1 <= row_y0 or obs.y >= row_y1:
+            continue
+        if obs.x >= bb.x1 - 2.0:
+            safe_right = min(safe_right, obs.x - 4.0)
+        elif obs.x1 <= orig_x + 2.0:
+            safe_left = max(safe_left, obs.x1 + 4.0)
+
+    # Detect column-centered headings whose original alignment fell back to left
+    eff_align = align
+    if eff_align == "left" and (block.font_size_pt >= 12.0 or block.category.upper() == "HEADING"):
+        if col_bounds is not None:
+            col_cx = (col_bounds[0] + col_bounds[1]) * 0.5
+            if orig_x >= col_bounds[0] + 16.0 and abs(blk_cx - col_cx) <= 14.0:
+                eff_align = "center"
+        elif orig_x > page_w * 0.12 and abs(blk_cx - page_w * 0.5) <= page_w * 0.06:
+            eff_align = "center"
+
+    desired_w = needed_w + 6.0
+
+    if eff_align == "center":
+        half_avail = max(orig_w * 0.5, min(blk_cx - safe_left, safe_right - blk_cx))
+        max_sym_w = half_avail * 2.0
+        new_w = max(orig_w, min(desired_w, max_sym_w))
+        new_x = blk_cx - new_w * 0.5
+        return new_x, new_w, "center"
+
+    is_right_margin_pagenum = orig_x > page_w * 0.85 and len(target_text.strip()) <= 4
+    if eff_align == "right" or is_right_margin_pagenum:
+        max_w = max(orig_w, bb.x1 - safe_left)
+        new_w = max(orig_w, min(desired_w, max_w))
+        new_x = bb.x1 - new_w
+        return new_x, new_w, eff_align
+
+    # Default left-aligned: expand rightward into free column space
+    max_w = max(orig_w, safe_right - orig_x)
+    new_w = max(orig_w, min(desired_w, max_w))
+    return orig_x, new_w, eff_align
 
 
 def _tokenize_paragraph(
@@ -341,17 +459,50 @@ def _render_single_block(
     registry: FontRegistry,
     ws_dir: Path,
     global_icons: dict[str, InlineIconRef],
+    page_blocks: list[TextBlockRecord] | None = None,
+    protected_zones: list[BBoxPt] | None = None,
+    body_cols: list[tuple[float, float]] | None = None,
 ) -> dict[str, Any]:
     dx_pt = float(override.get("dx_pt", 0.0))
     dy_pt = float(override.get("dy_pt", 0.0))
     width_delta_pt = float(override.get("width_delta_pt", 0.0))
     explicit_width_pt = override.get("width_pt")
     user_font_scale = max(0.4, min(2.5, float(override.get("font_scale", 1.0))))
+    explicit_align = override.get("alignment")
 
-    eff_x = block.bbox_pt.x + dx_pt
+    font_key = registry.select_key(block, target_text)
+    font = registry.get_font(font_key)
+    registry.register_on_page(page, font_key)
+
+    icon_lookup = dict(global_icons)
+    for ic in block.inline_icons:
+        icon_lookup[ic.token] = ic
+
+    align = str(explicit_align or block.alignment or "left").strip().lower()
+
+    has_manual_geom = (explicit_width_pt is not None) or (abs(width_delta_pt) > 0.01) or (abs(dx_pt) > 0.01)
+    if not has_manual_geom and page_blocks is not None:
+        auto_x, auto_w, auto_align = _compute_safe_single_line_bounds(
+            block=block,
+            target_text=target_text,
+            align=align,
+            font=font,
+            icon_lookup=icon_lookup,
+            page_w=float(page.rect.width),
+            page_blocks=page_blocks,
+            protected_zones=protected_zones or [],
+            body_cols=body_cols or [],
+        )
+        eff_x = auto_x
+        eff_w = max(8.0, auto_w)
+        if not explicit_align:
+            align = auto_align
+    else:
+        eff_x = block.bbox_pt.x + dx_pt
+        base_w = float(explicit_width_pt) if explicit_width_pt is not None else (block.bbox_pt.width + width_delta_pt)
+        eff_w = max(8.0, base_w)
+
     eff_y = block.bbox_pt.y + dy_pt
-    base_w = float(explicit_width_pt) if explicit_width_pt is not None else (block.bbox_pt.width + width_delta_pt)
-    eff_w = max(8.0, base_w)
     eff_h = max(6.0, block.bbox_pt.height)
 
     rot_deg = float(block.rotation_deg)
@@ -363,21 +514,18 @@ def _render_single_block(
     max_line_w = flow_w * WRAP_WIDTH_SLACK
     max_box_h = flow_h * HEIGHT_FIT_SLACK
 
-    font_key = registry.select_key(block, target_text)
-    font = registry.get_font(font_key)
-    registry.register_on_page(page, font_key)
-
-    icon_lookup = dict(global_icons)
-    for ic in block.inline_icons:
-        icon_lookup[ic.token] = ic
-
-    chosen_scale = AUTO_FIT_SCALES[-1]
+    fit_scales = (
+        (1.00, 0.96, 0.92, 0.88, 0.84, 0.78, 0.72, 0.66)
+        if (is_rotated and not is_vertical_banner)
+        else AUTO_FIT_SCALES
+    )
+    chosen_scale = fit_scales[-1]
     chosen_lines: list[WrappedLine] = []
     chosen_fs = max(4.5, block.font_size_pt * user_font_scale * chosen_scale)
     chosen_h = 0.0
     overflow = True
 
-    for scale in AUTO_FIT_SCALES:
+    for scale in fit_scales:
         fs = max(4.5, block.font_size_pt * user_font_scale * scale)
         icon_scale = min(1.0, user_font_scale * scale)
         lines, horiz_over = _wrap_text_and_icons(
@@ -399,7 +547,6 @@ def _render_single_block(
 
     line_height = chosen_fs * LINE_HEIGHT_RATIO
     space_w = float(font.text_length(" ", fontsize=chosen_fs))
-    align = (block.alignment or "left").strip().lower()
 
     # Determine local staging coordinates (handles rotated sidebar banners near page edges cleanly)
     cx = eff_x + eff_w * 0.5
@@ -676,7 +823,25 @@ def render_localized_pages(
     if state_path.exists():
         state = JobState.from_dict(json.loads(state_path.read_text(encoding="utf-8")))
 
-    doc = fitz.open(cleaned_pdf)
+    draft_path = ws_dir / "localized_draft.pdf"
+    cleaned_doc = fitz.open(cleaned_pdf)
+    requested_set = set(page_numbers) if page_numbers is not None else None
+    preserve_unrequested = False
+    if requested_set is not None and draft_path.exists():
+        try:
+            draft_bytes = draft_path.read_bytes()
+            candidate_doc = fitz.open(stream=draft_bytes, filetype="pdf")
+            if len(candidate_doc) == len(cleaned_doc):
+                doc = candidate_doc
+                preserve_unrequested = True
+            else:
+                candidate_doc.close()
+                doc = fitz.open(cleaned_pdf)
+        except Exception:
+            doc = fitz.open(cleaned_pdf)
+    else:
+        doc = fitz.open(cleaned_pdf)
+
     ref_doc: fitz.Document | None = None
     try:
         if state and state.input_pdf and Path(state.input_pdf).exists():
@@ -695,8 +860,6 @@ def render_localized_pages(
         else:
             doc_page_numbers = list(range(1, len(doc) + 1))
 
-        requested_set = set(page_numbers) if page_numbers is not None else None
-
         rendered_pages: list[int] = []
         auto_pass_pages: list[int] = []
         flagged_pages: list[int] = []
@@ -707,6 +870,11 @@ def render_localized_pages(
             if requested_set is not None and pno not in requested_set:
                 continue
 
+            if preserve_unrequested:
+                # Replace only this page with a fresh cleaned page so all other already-typeset pages stay intact!
+                doc.delete_page(doc_idx)
+                doc.insert_pdf(cleaned_doc, from_page=doc_idx, to_page=doc_idx, start_at=doc_idx)
+
             page = doc[doc_idx]
             pinfo = pages_info.get(
                 pno,
@@ -716,12 +884,14 @@ def render_localized_pages(
                     height_pt=float(page.rect.height),
                 ),
             )
+            page_blk_list = blocks_by_page.get(pno, [])
+            active_page_blks = [
+                b for b in page_blk_list if not _is_protected(b.bbox_pt, pinfo.protected_mockup_zones)
+            ]
+            body_cols = _infer_page_columns(active_page_blks, float(page.rect.width))
 
             block_reports: list[dict[str, Any]] = []
-            for blk in blocks_by_page.get(pno, []):
-                if _is_protected(blk.bbox_pt, pinfo.protected_mockup_zones):
-                    continue
-
+            for blk in active_page_blks:
                 ov = overrides_map.get(blk.block_id, {})
                 custom_txt = ov.get("custom_text")
                 if custom_txt is not None and str(custom_txt).strip() != "":
@@ -744,6 +914,9 @@ def render_localized_pages(
                     registry=registry,
                     ws_dir=ws_dir,
                     global_icons=global_icons,
+                    page_blocks=active_page_blks,
+                    protected_zones=pinfo.protected_mockup_zones,
+                    body_cols=body_cols,
                 )
                 block_reports.append(rep)
                 total_blocks_rendered += 1
@@ -846,5 +1019,6 @@ def render_localized_pages(
         return qa_report
     finally:
         doc.close()
+        cleaned_doc.close()
         if ref_doc is not None:
             ref_doc.close()
