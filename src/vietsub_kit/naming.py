@@ -128,6 +128,12 @@ def infer_game_and_doctype(page1_texts: list[str], pdf_stem: str, page_count: in
         alpha_words = [w.strip("()'\"“”") for w in candidate.split() if any(ch.isalpha() for ch in w)]
         if alpha_words and not alpha_words[0][0].isupper():
             continue
+        # Reject cover taglines/subtitles when the filename stem contains the fuller game title
+        if cleaned_stem and len(cleaned_stem) > len(candidate) + 2:
+            if cleaned_stem.lower().endswith(candidate.lower()) or re.fullmatch(
+                r"an?\s+.+\bgame\b", candidate, re.IGNORECASE
+            ):
+                continue
         if candidate.lower() not in _GENERIC_HEADERS:
             return (sanitize_filename_part(candidate, cleaned_stem or "BoardGame"), detected_type)
 

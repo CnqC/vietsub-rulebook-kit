@@ -11,6 +11,7 @@ import pymupdf as fitz
 from PIL import Image
 
 from vietsub_kit.cleaner import clean_pdf_pages
+from vietsub_kit.cli import main as cli_main
 from vietsub_kit.exporter import export_final_pdf
 from vietsub_kit.models import BBoxPt, InlineIconRef, PageInfo, TextBlockRecord
 from vietsub_kit.studio import (
@@ -532,4 +533,175 @@ def test_hybrid_textured_inpaint_subset_pages_and_rotated_banner(tmp_path: Path,
         assert "Văn bản phục dựng mượt trên nền giấy cổ." in p1_txt
         assert "GIAI ĐOẠN CHUẨN BỊ" in p1_txt
         assert "Biên niên sử cổ đại ghi chép truyền thuyết vùng đất mới." in p3_txt
+
+
+def test_single_line_column_expansion_dot_leader_reflow_and_alignment_override(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("VIETSUB_KIT_HOME", str(tmp_path / "kit_home"))
+
+    src_pdf = tmp_path / "Typesetter_V11_Features.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=612.0, height=792.0)
+    page.insert_text((128, 60), "SETUP", fontsize=18, fontname="hebo")
+    page.insert_text((36, 95), "Body column prose anchor line.", fontsize=10)
+    page.insert_text((36, 155), "Add a Card to the Crisis . . . . . . . 11", fontsize=10)
+    page.insert_text((340, 95), "Right column tag", fontsize=10)
+    doc.save(src_pdf)
+    doc.close()
+
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    ws_dir, _ = create_or_load_workspace(src_pdf, out_dir)
+
+    pages = [PageInfo(page_number=1, width_pt=612.0, height_pt=792.0, page_kind="VECTOR")]
+    blocks = [
+        # Tight 48pt centered heading above wide left column (x=36..280)
+        TextBlockRecord(
+            block_id="P01_B001",
+            str_id="S0001",
+            page_number=1,
+            category="HEADING",
+            source_text="SETUP",
+            bbox_pt=BBoxPt(x=134.0, y=42.0, width=48.0, height=22.0),
+            font_size_pt=18.0,
+            is_bold=True,
+            alignment="center",
+        ),
+        # Body column anchor defining the column interval (36..280)
+        TextBlockRecord(
+            block_id="P01_B002",
+            str_id="S0002",
+            page_number=1,
+            category="BODY",
+            source_text="Body column prose anchor line establishing the column width.",
+            bbox_pt=BBoxPt(x=36.0, y=82.0, width=244.0, height=40.0),
+            font_size_pt=10.0,
+        ),
+        # Dot-leader index row whose Vietnamese label is wider than English
+        TextBlockRecord(
+            block_id="P01_B003",
+            str_id="S0003",
+            page_number=1,
+            category="BODY",
+            source_text="Add a Card to the Crisis . . . . . . . . . . . . . . . . . . 11",
+            bbox_pt=BBoxPt(x=36.0, y=144.0, width=244.0, height=13.0),
+            font_size_pt=10.0,
+            is_serif=True,
+        ),
+        # Right-column block that will be forced right-aligned via layout_overrides.json
+        TextBlockRecord(
+            block_id="P01_B004",
+            str_id="S0004",
+            page_number=1,
+            category="BODY",
+            source_text="Right column tag",
+            bbox_pt=BBoxPt(x=340.0, y=82.0, width=220.0, height=16.0),
+            font_size_pt=10.0,
+            alignment="left",
+        ),
+    ]
+    _write_ws_files(
+        ws_dir,
+        pages=pages,
+        blocks=blocks,
+        translations={
+            "S0001": "THIẾT LẬP TRÒ CHƠI",
+            "S0002": "Đoạn văn bản chính xác định độ rộng chuẩn của cột trái trong sách luật.",
+            "S0003": "Thêm Thẻ Vào Khủng Hoảng . . . . . . . . . . . . . . . . . . 11",
+            "S0004": "Ghi chú căn phải",
+        },
+    )
+    (ws_dir / "layout_overrides.json").write_text(
+        json.dumps({"P01_B004": {"alignment": "right"}}, indent=2),
+        encoding="utf-8",
+    )
+
+    cleaned_pdf = clean_pdf_pages(src_pdf, ws_dir)
+    qa_res = render_localized_pages(cleaned_pdf, ws_dir, _fonts_dir())
+    assert qa_res["auto_pass_pages"] == [1]
+
+    qa_report = json.loads((ws_dir / "06_Visual_QA_Report.json").read_text(encoding="utf-8"))
+    by_id = {b["block_id"]: b for b in qa_report["pages"][0]["blocks"]}
+
+    # Tight heading expanded cleanly into column whitespace on 1 single line without overflow/collision
+    assert by_id["P01_B001"]["line_count"] == 1
+    assert by_id["P01_B001"]["overflow"] is False
+    assert by_id["P01_B001"]["collided"] is False
+    assert by_id["P01_B001"]["rendered_bbox"]["width"] > 120.0
+
+    # Dot-leader row dynamically reflowed dots to stay on 1 crisp line with 0 overflow
+    assert by_id["P01_B003"]["line_count"] == 1
+    assert by_id["P01_B003"]["overflow"] is False
+
+    # Right alignment override positioned text near right edge of box (x=340..560)
+    assert by_id["P01_B004"]["rendered_bbox"]["x"] > 450.0
+
+
+def test_partial_pages_rerender_preserves_other_pages_and_cli_reclean(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("VIETSUB_KIT_HOME", str(tmp_path / "kit_home"))
+
+    src_pdf = tmp_path / "ThreePage_Partial.pdf"
+    doc = fitz.open()
+    for pno in (1, 2, 3):
+        p = doc.new_page(width=420.0, height=300.0)
+        p.insert_text((40, 80), f"Original English page {pno}.", fontsize=12)
+    doc.save(src_pdf)
+    doc.close()
+
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    ws_dir, _ = create_or_load_workspace(src_pdf, out_dir)
+
+    pages = [PageInfo(page_number=i, width_pt=420.0, height_pt=300.0, page_kind="VECTOR") for i in (1, 2, 3)]
+    blocks = [
+        TextBlockRecord(
+            block_id=f"P0{i}_B001",
+            str_id=f"S000{i}",
+            page_number=i,
+            category="BODY",
+            source_text=f"Original English page {i}.",
+            bbox_pt=BBoxPt(x=36.0, y=64.0, width=320.0, height=30.0),
+            font_size_pt=12.0,
+        )
+        for i in (1, 2, 3)
+    ]
+    _write_ws_files(
+        ws_dir,
+        pages=pages,
+        blocks=blocks,
+        translations={
+            "S0001": "Trang một tiếng Việt bản đầu.",
+            "S0002": "Trang hai bản cũ cần sửa.",
+            "S0003": "Trang ba tiếng Việt bản đầu.",
+        },
+    )
+
+    # Full initial render via CLI
+    assert cli_main(["render", "--workspace", str(ws_dir)]) == 0
+    with fitz.open(ws_dir / "localized_draft.pdf") as d0:
+        assert len(d0) == 3
+        assert "Trang hai bản cũ cần sửa." in d0[1].get_text("text")
+
+    # Edit only page 2 translation and run partial --pages 2 with --reclean
+    tmap = json.loads((ws_dir / "translations_map.json").read_text(encoding="utf-8"))
+    tmap["S0002"] = "Trang hai đã cập nhật mới hoàn toàn."
+    (ws_dir / "translations_map.json").write_text(
+        json.dumps(tmap, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+    assert cli_main(["render", "--workspace", str(ws_dir), "--pages", "2", "--reclean"]) == 0
+
+    # cleaned_base.pdf MUST still contain all 3 pages (never truncated to 1 page!)
+    with fitz.open(ws_dir / "cleaned_base.pdf") as cd:
+        assert len(cd) == 3
+
+    # localized_draft.pdf MUST preserve all 3 pages with page 1 & 3 untouched and page 2 updated
+    with fitz.open(ws_dir / "localized_draft.pdf") as d1:
+        assert len(d1) == 3
+        assert "Trang một tiếng Việt bản đầu." in d1[0].get_text("text")
+        assert "Trang hai đã cập nhật mới hoàn toàn." in d1[1].get_text("text")
+        assert "Trang ba tiếng Việt bản đầu." in d1[2].get_text("text")
 

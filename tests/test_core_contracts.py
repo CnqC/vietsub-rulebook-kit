@@ -68,6 +68,26 @@ def test_infer_game_and_doctype() -> None:
     assert doc_type2 == "Appendix"
 
 
+def test_infer_game_and_doctype_word_boundaries_and_cover_callouts() -> None:
+    # "aid" inside "plaidhatgames.com" MUST NOT trigger Player Aid, and "Stop!" / URLs must be skipped
+    game, doc_type = infer_game_and_doctype(
+        ["Stop!", "Read This First!", "www.plaidhatgames.com", "A Crossroads Game"],
+        "Dead of Winter A Crossroads Game (2014)_RuleBook",
+        page_count=20,
+    )
+    assert game == "Dead of Winter A Crossroads Game"
+    assert doc_type == "Rulebook"
+
+    # Explicit standalone "Player Aid" still classifies accurately
+    game_aid, doc_type_aid = infer_game_and_doctype(
+        ["DEAD OF WINTER", "Player Aid & Turn Summary"],
+        "Dead_of_Winter_Player_Aid",
+        page_count=2,
+    )
+    assert game_aid == "Dead Of Winter"
+    assert doc_type_aid == "Player Aid"
+
+
 def test_workspace_resume_and_user_glossary_inheritance(tmp_path: Path, monkeypatch) -> None:
     kit_home = tmp_path / "kit_home"
     monkeypatch.setenv("VIETSUB_KIT_HOME", str(kit_home))

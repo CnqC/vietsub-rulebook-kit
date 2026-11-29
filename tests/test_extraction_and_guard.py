@@ -395,3 +395,111 @@ def test_heuristic_card_name_without_glossary_scan_fallback_and_preview(tmp_path
     assert (tmp_path / "direct_assets" / "icon_p03_02.png").exists()
     assert find_protected_mockup_zones is not None
 
+
+def test_dot_leader_index_and_stacked_credit_rows_stay_separate(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("VIETSUB_KIT_HOME", str(tmp_path / "kit_home"))
+
+    pdf_path = tmp_path / "Index_And_Credits.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=612, height=792)
+
+    # Left column: 3 tightly stacked dot-leader index rows
+    page.insert_text((36, 70), "Add Zombies . . . . . . . . . . . . . . . . . . 12, 13", fontsize=10)
+    page.insert_text((36, 84), "Attack . . . . . . . . . . . . . . . . . . . . . . . 8, 9", fontsize=10)
+    page.insert_text((36, 98), "Setup . . . . . . . . . . . . . . . . . . . . . . . . 6, 7", fontsize=10)
+
+    # Right column: 3 stacked centered "Role: Name" credit rows
+    page.insert_text((370, 70), "Producer: Colby Dauch", fontsize=10)
+    page.insert_text((360, 84), "Illustrator: Fernanda Suarez", fontsize=10)
+    page.insert_text((382, 98), "Writer: Mr. Bistro", fontsize=10)
+
+    doc.save(str(pdf_path))
+    doc.close()
+
+    ws_dir, _ = create_or_load_workspace(pdf_path, tmp_path)
+    extract_pdf(pdf_path, ws_dir)
+    blocks = json.loads((ws_dir / "layout_boxes.json").read_text(encoding="utf-8"))["blocks"]
+    texts = [b["source_text"] for b in blocks]
+
+    assert any(t.startswith("Add Zombies") and t.endswith("12, 13") for t in texts)
+    assert any(t.startswith("Attack") and t.endswith("8, 9") for t in texts)
+    assert any(t.startswith("Setup") and t.endswith("6, 7") for t in texts)
+    assert "Producer: Colby Dauch" in texts
+    assert "Illustrator: Fernanda Suarez" in texts
+    assert "Writer: Mr. Bistro" in texts
+    assert all("\n" not in t for t in texts)
+
+
+def test_floating_card_text_wrap_auto_splits_and_trims_mockup_zone(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("VIETSUB_KIT_HOME", str(tmp_path / "kit_home"))
+
+    pdf_path = tmp_path / "Card_Wrap_Test.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=500, height=600)
+
+    # Floating card mockup on the right (x=215..345, y=100..235) with mixed 9.8pt short label + <=7.5pt miniature lines
+    card = page.new_shape()
+    card.draw_rect(fitz.Rect(215, 100, 345, 235))
+    card.finish(color=(0.15, 0.15, 0.15), fill=(0.94, 0.94, 0.96), width=1.2)
+    card.commit()
+    page.insert_text((252, 120), "BLIZZARD", fontsize=9.8, fontname="hebo")
+    page.insert_text((226, 145), "Prevent: 1 fuel per player", fontsize=7.0)
+    page.insert_text((226, 165), "Fail: Lose 2 morale now.", fontsize=7.0)
+    page.insert_text((226, 185), "Extra: Draw 1 crisis card.", fontsize=6.8)
+
+    # Paragraph wrapping beside the floating card (3 narrow lines x=40..195) then widening underneath (x=40..345)
+    page.insert_text((40, 120), "During the crisis phase each", fontsize=10)
+    page.insert_text((40, 134), "player may secretly contribute", fontsize=10)
+    page.insert_text((40, 148), "cards from their hand to help", fontsize=10)
+    page.insert_text((40, 162), "resolve the active threat before zombies overwhelm the colony gate.", fontsize=10)
+    page.insert_text((40, 176), "Any unmatched symbols count against the group total immediately.", fontsize=10)
+
+    doc.save(str(pdf_path))
+    doc.close()
+
+    ws_dir, _ = create_or_load_workspace(pdf_path, tmp_path)
+    summary = extract_pdf(pdf_path, ws_dir)
+    assert summary["protected_mockup_zones_count"] >= 1
+
+    blocks = json.loads((ws_dir / "layout_boxes.json").read_text(encoding="utf-8"))["blocks"]
+    texts = [b["source_text"] for b in blocks]
+
+    # Card mockup internal strings MUST stay protected
+    assert not any("BLIZZARD" in t for t in texts)
+    assert not any("Prevent: 1 fuel" in t for t in texts)
+
+    # Wrapped paragraph MUST split into 2 distinct blocks (narrow upper beside card + wide lower below)
+    top_blocks = [b for b in blocks if "During the crisis phase" in b["source_text"]]
+    bot_blocks = [b for b in blocks if "resolve the active threat" in b["source_text"]]
+    assert len(top_blocks) == 1
+    assert len(bot_blocks) == 1
+    assert top_blocks[0]["block_id"] != bot_blocks[0]["block_id"]
+    assert top_blocks[0]["bbox_pt"]["width"] < 185.0
+    assert bot_blocks[0]["bbox_pt"]["width"] > 240.0
+
+
+def test_mixed_leadin_definition_merges_at_body_style(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("VIETSUB_KIT_HOME", str(tmp_path / "kit_home"))
+
+    pdf_path = tmp_path / "Leadin_Def_Test.pdf"
+    doc = fitz.open()
+    page = doc.new_page(width=500, height=400)
+
+    # Line 1: Bold colored 11pt lead-in + 9.5pt regular body continuation
+    page.insert_text((40, 100), "First Player Token:", fontsize=11.0, fontname="hebo", color=(0.7, 0.1, 0.1))
+    page.insert_text((142, 100), " This token identifies the", fontsize=9.5, fontname="helv", color=(0.1, 0.1, 0.1))
+    # Line 2: 9.5pt regular body continuation
+    page.insert_text((40, 113), "active player at the start of every colony round.", fontsize=9.5, fontname="helv", color=(0.1, 0.1, 0.1))
+
+    doc.save(str(pdf_path))
+    doc.close()
+
+    ws_dir, _ = create_or_load_workspace(pdf_path, tmp_path)
+    extract_pdf(pdf_path, ws_dir)
+    blocks = json.loads((ws_dir / "layout_boxes.json").read_text(encoding="utf-8"))["blocks"]
+
+    merged = [b for b in blocks if "First Player Token:" in b["source_text"]]
+    assert len(merged) == 1
+    assert "active player at the start of every colony round." in merged[0]["source_text"]
+    assert abs(merged[0]["font_size_pt"] - 9.5) <= 0.2
+
