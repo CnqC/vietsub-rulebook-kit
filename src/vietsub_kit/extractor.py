@@ -101,6 +101,7 @@ CANDIDATE_STOPWORDS = {
 CAP_TERM_RE = re.compile(r"\b[A-Z][A-Za-z0-9'-]{2,}(?:\s+[A-Z][A-Za-z0-9'-]{2,}){0,2}\b")
 BULLET_START_RE = re.compile(r"^(?:[•●▪▸\-–—*]|\d+[\.\)]|[A-Z][\.\)])\s+")
 DOT_LEADER_LINE_RE = re.compile(r"(?:\.\s*){3,}\s*\d+")
+CREDIT_ROLE_LINE_RE = re.compile(r"^[A-Z][A-Za-z0-9 &/\-]{1,28}:\s+\S")
 KNOWN_CATEGORIES = {"BODY", "HEADING", "CALLOUT", "TABLE_CELL", "CARD_NAME", "PROPER_NOUN_INDEX"}
 
 
@@ -582,6 +583,17 @@ def _extract_page_logical_blocks(
                 if not (same_style and horiz_overlap and tight_leading):
                     continue
 
+                # Keep consecutive short "Role: Name" credit/metadata rows as independent 1-line blocks at exact Y
+                prev_txt_s = prev_ln["text"].strip()
+                cur_txt_s = ln["text"].strip()
+                if (
+                    len(prev_txt_s) <= 72
+                    and len(cur_txt_s) <= 72
+                    and CREDIT_ROLE_LINE_RE.match(prev_txt_s)
+                    and CREDIT_ROLE_LINE_RE.match(cur_txt_s)
+                ):
+                    continue
+
                 # Split paragraphs that wrap around floating cards/illustrations instead of forming an L-shaped collision box
                 left_jump = abs(ln["bbox"].x - prev_ln["bbox"].x)
                 if left_jump >= max(24.0, prev_ln["font_size_pt"] * 2.2):
@@ -671,22 +683,12 @@ def _extract_page_logical_blocks(
                             alignment = "center"
                             break
 
-        # Join wrapped lines cleanly (de-hyphenating end-of-line word splits when lowercase continues;
-        # preserve newline between centered "Role: Name" credit rows)
+        # Join wrapped lines cleanly (de-hyphenating end-of-line word splits when lowercase continues)
         joined = lines[0]["text"]
         all_icons: list[InlineIconRef] = list(lines[0]["inline_icons"])
-        for prev_l, nxt_ln in zip(lines, lines[1:]):
+        for nxt_ln in lines[1:]:
             nxt_txt = nxt_ln["text"]
-            is_credit_pair = (
-                alignment == "center"
-                and ":" in prev_l["text"]
-                and ":" in nxt_txt
-                and len(prev_l["text"]) <= 60
-                and len(nxt_txt) <= 60
-            )
-            if is_credit_pair:
-                joined = f"{joined}\n{nxt_txt}"
-            elif (
+            if (
                 joined.endswith("-")
                 and len(joined) >= 2
                 and joined[-2].isalpha()
