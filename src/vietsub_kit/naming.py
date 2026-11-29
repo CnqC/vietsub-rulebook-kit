@@ -35,7 +35,7 @@ def build_output_filename(game_name: str, doc_type: str = "Rulebook", suffix_tag
     clean_game = sanitize_filename_part(game_name, "BoardGame")
     clean_type = sanitize_filename_part(doc_type, "Rulebook")
     if suffix_tag:
-        clean_tag = sanitize_filename_part(suffix_tag, "")
+        clean_tag = ILLEGAL_FILENAME_CHARS.sub("-", suffix_tag).strip(" .-")
         if clean_tag:
             return f"{clean_game}_VietSub_{clean_type}_{clean_tag}.pdf"
     return f"{clean_game}_VietSub_{clean_type}.pdf"
