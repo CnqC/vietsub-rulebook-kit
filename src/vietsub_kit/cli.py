@@ -28,6 +28,7 @@ from vietsub_kit.naming import build_output_filename, resolve_non_colliding_path
 from vietsub_kit.studio import apply_quick_replace, generate_static_review_html, serve_studio
 from vietsub_kit.typesetter import render_localized_pages
 from vietsub_kit.verifier import verify_translations
+from vietsub_kit.visual_qa import verify_workspace_layout
 from vietsub_kit.workspace import (
     cleanup_stale_workspaces,
     create_or_load_workspace,
@@ -314,6 +315,49 @@ def cmd_verify_text(args: argparse.Namespace) -> int:
     return 0 if report.get("passed", False) else 2
 
 
+def cmd_verify_layout(args: argparse.Namespace) -> int:
+    ws_dir, _ = _resolve_workspace(args.workspace)
+    page_numbers: list[int] | None = None
+    if args.pages:
+        page_numbers = [int(x.strip()) for x in args.pages.split(",") if x.strip()]
+
+    report = verify_workspace_layout(ws_dir, page_numbers=page_numbers)
+    error_count = int(report.get("error_count", 0))
+    warning_count = int(report.get("warning_count", 0))
+    flagged = list(report.get("flagged_visual_pages", []))
+    passed = (error_count == 0 and warning_count == 0 and len(flagged) == 0) if args.strict else (error_count == 0)
+
+    issue_counts = report.get("issue_counts_by_code", {})
+    if passed:
+        msg_vi = (
+            f"Kiểm định thị giác 0-Token ĐẠT CHUẨN 100% ({len(report.get('checked_pages', []))} trang, 0 lỗi dàn trang)!"
+        )
+    else:
+        summary_parts = [f"{code}: {cnt}" for code, cnt in sorted(issue_counts.items())]
+        detail_str = (", ".join(summary_parts)) if summary_parts else f"cảnh báo={warning_count}"
+        msg_vi = (
+            f"Phát hiện {error_count} lỗi dàn trang nghiêm trọng ({detail_str}) trên các trang {flagged}. "
+            f"Xem báo cáo tại {report.get('qa_report_path')} và ảnh đối chiếu trong comparisons/."
+        )
+
+    out_payload = {
+        "status": "PASS" if passed else "FAIL",
+        "passed": passed,
+        "strict": bool(args.strict),
+        "workspace_dir": str(ws_dir),
+        "checked_pages": report.get("checked_pages", []),
+        "error_count": error_count,
+        "warning_count": warning_count,
+        "issue_counts_by_code": issue_counts,
+        "flagged_visual_pages": flagged,
+        "auto_pass_pages": report.get("auto_pass_pages", []),
+        "qa_report_path": report.get("qa_report_path", ""),
+        "message_vi": msg_vi,
+    }
+    _print_json(out_payload)
+    return 0 if passed else 2
+
+
 def cmd_render(args: argparse.Namespace) -> int:
     ws_dir, state = _resolve_workspace(args.workspace)
     input_pdf = Path(state.input_pdf)
@@ -562,6 +606,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_ver.add_argument("--workspace", "-w", default=None)
     p_ver.add_argument("--strict", action="store_true")
 
+    p_vlay = sub.add_parser(
+        "verify-layout",
+        help="Kiểm định thị giác 0-Token: phát hiện chữ đè ảnh, vỡ mục lục, tràn viền và chữ ẩn",
+    )
+    p_vlay.add_argument("--workspace", "-w", default=None)
+    p_vlay.add_argument("--pages", default=None, help="Danh sách trang cần kiểm định, VD: 1,2,6")
+    p_vlay.add_argument("--strict", action="store_true", help="Tính cả cảnh báo (warning/low-scale) là lỗi")
+
     p_ren = sub.add_parser("render", help="Xóa chữ gốc, dàn chữ Tiếng Việt & lọc trang cần soi Vision QA")
     p_ren.add_argument("--workspace", "-w", default=None)
     p_ren.add_argument("--pages", default=None, help="Danh sách trang cần render lại, VD: 1,3,5")
@@ -601,6 +653,7 @@ COMMAND_DISPATCH = {
     "lock-glossary": cmd_lock_glossary,
     "merge-batch": cmd_merge_batch,
     "verify-text": cmd_verify_text,
+    "verify-layout": cmd_verify_layout,
     "render": cmd_render,
     "export": cmd_export,
     "replace": cmd_replace,
