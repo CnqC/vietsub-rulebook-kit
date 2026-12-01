@@ -100,9 +100,19 @@ CANDIDATE_STOPWORDS = {
 }
 CAP_TERM_RE = re.compile(r"\b[A-Z][A-Za-z0-9'-]{2,}(?:\s+[A-Z][A-Za-z0-9'-]{2,}){0,2}\b")
 BULLET_START_RE = re.compile(r"^(?:[•●▪▸\-–—*]|\d+[\.\)]|[A-Z][\.\)])\s+")
-DOT_LEADER_LINE_RE = re.compile(r"(?:\.\s*){3,}\s*\d+")
+DOT_LEADER_RUN_RE = re.compile(r"(?:\.{4,}|(?:\.\s+){3,}\.)")
+TOC_TRAILING_PAGE_RE = re.compile(
+    r"^(.*?\S)\s*((?:\.{4,}|(?:\.\s+){3,}\.))\s*(\d+(?:\s*[,–\-]\s*\d+)*)\s*$"
+)
+TOC_TRAILING_DOTS_RE = re.compile(r"^(.*?\S)\s*((?:\.{4,}|(?:\.\s+){3,}\.))\s*$")
+TOC_PAGE_NUM_RE = re.compile(r"^\d+(?:\s*[,–\-]\s*\d+)*$")
+TOC_PREFIX_RE = re.compile(r"^(?:\d{1,2}\.|[IVX]{1,4}\.|[A-Z]\.)$")
+TOC_INLINE_PREFIX_RE = re.compile(r"^(\d{1,2}\.|[IVX]{1,4}\.|[A-Z]\.)\s+(.+)$")
+DOT_LEADER_LINE_RE = re.compile(r"(?:\.{4,}|(?:\.\s+){3,}\.)\s*\d+(?:\s*[,–\-]\s*\d+)*\s*$")
 CREDIT_ROLE_LINE_RE = re.compile(r"^[A-Z][A-Za-z0-9 &/\-]{1,28}:\s+\S")
-KNOWN_CATEGORIES = {"BODY", "HEADING", "CALLOUT", "TABLE_CELL", "CARD_NAME", "PROPER_NOUN_INDEX"}
+PAREN_COUNT_END_RE = re.compile(r"\(\d+\)\s*$")
+ITEM_QTY_START_RE = re.compile(r"^\d+[\s\xa0]+[A-Za-z]")
+KNOWN_CATEGORIES = {"BODY", "HEADING", "CALLOUT", "TABLE_CELL", "CARD_NAME", "PROPER_NOUN_INDEX", "TOC_ROW"}
 
 
 def _escape_tsv_field(text: str) -> str:
@@ -191,6 +201,67 @@ def _intersection_area(a: BBoxPt, b: BBoxPt) -> float:
     return (ix1 - ix0) * (iy1 - iy0)
 
 
+def _normalize_rawdict_blocks(raw_dict: dict[str, Any]) -> list[dict[str, Any]]:
+    """Convert PyMuPDF rawdict blocks into dict-compatible blocks with exact non-whitespace trimmed bboxes."""
+    norm_blocks: list[dict[str, Any]] = []
+    for blk in raw_dict.get("blocks", []):
+        if blk.get("type", 0) != 0:
+            norm_blocks.append(blk)
+            continue
+        norm_lines: list[dict[str, Any]] = []
+        for ln in blk.get("lines", []):
+            norm_spans: list[dict[str, Any]] = []
+            for sp in ln.get("spans", []):
+                chars = sp.get("chars")
+                if isinstance(chars, list):
+                    raw_text = "".join(str(ch.get("c", "")) for ch in chars)
+                    nw_chars = [
+                        ch
+                        for ch in chars
+                        if not str(ch.get("c", "")).isspace()
+                        and isinstance(ch.get("bbox"), (list, tuple))
+                        and len(ch["bbox"]) == 4
+                    ]
+                    if nw_chars:
+                        trim_bbox = (
+                            min(float(ch["bbox"][0]) for ch in nw_chars),
+                            min(float(ch["bbox"][1]) for ch in nw_chars),
+                            max(float(ch["bbox"][2]) for ch in nw_chars),
+                            max(float(ch["bbox"][3]) for ch in nw_chars),
+                        )
+                    else:
+                        trim_bbox = sp.get("bbox")
+                else:
+                    raw_text = str(sp.get("text", ""))
+                    trim_bbox = sp.get("bbox")
+
+                new_sp = dict(sp)
+                new_sp["text"] = raw_text
+                if trim_bbox is not None:
+                    new_sp["bbox"] = trim_bbox
+                norm_spans.append(new_sp)
+
+            new_ln = dict(ln)
+            new_ln["spans"] = norm_spans
+            nw_span_boxes = [
+                s["bbox"]
+                for s in norm_spans
+                if str(s.get("text", "")).strip() and s.get("bbox") and len(s["bbox"]) == 4
+            ]
+            if nw_span_boxes:
+                new_ln["bbox"] = (
+                    min(float(b[0]) for b in nw_span_boxes),
+                    min(float(b[1]) for b in nw_span_boxes),
+                    max(float(b[2]) for b in nw_span_boxes),
+                    max(float(b[3]) for b in nw_span_boxes),
+                )
+            norm_lines.append(new_ln)
+        new_blk = dict(blk)
+        new_blk["lines"] = norm_lines
+        norm_blocks.append(new_blk)
+    return norm_blocks
+
+
 def _collect_image_and_drawing_rects(page: fitz.Page) -> tuple[list[BBoxPt], list[BBoxPt]]:
     image_rects: list[BBoxPt] = []
     drawing_rects: list[BBoxPt] = []
@@ -242,7 +313,12 @@ def _classify_page_kind(page: fitz.Page, text_blocks: list[dict[str, Any]], imag
     return "VECTOR"
 
 
-def _sample_dark_bg_needs_halo(page_rgb: np.ndarray, bbox: BBoxPt, text_rgb: tuple[int, int, int]) -> bool:
+def _sample_dark_bg_needs_halo(
+    page_rgb: np.ndarray,
+    bbox: BBoxPt,
+    text_rgb: tuple[int, int, int],
+    scale: float = 1.0,
+) -> bool:
     """Return True if background around/under bbox has luminance < 95 while text color luminance > 180."""
     text_lum = _luminance(*text_rgb)
     if text_lum <= 180.0:
@@ -252,15 +328,16 @@ def _sample_dark_bg_needs_halo(page_rgb: np.ndarray, bbox: BBoxPt, text_rgb: tup
     if h == 0 or w == 0:
         return False
 
-    x0 = max(0, min(w - 1, int(math.floor(bbox.x))))
-    y0 = max(0, min(h - 1, int(math.floor(bbox.y))))
-    x1 = max(x0 + 1, min(w, int(math.ceil(bbox.x1))))
-    y1 = max(y0 + 1, min(h, int(math.ceil(bbox.y1))))
+    x0 = max(0, min(w - 1, int(math.floor(bbox.x * scale))))
+    y0 = max(0, min(h - 1, int(math.floor(bbox.y * scale))))
+    x1 = max(x0 + 1, min(w, int(math.ceil(bbox.x1 * scale))))
+    y1 = max(y0 + 1, min(h, int(math.ceil(bbox.y1 * scale))))
 
-    ox0 = max(0, x0 - 3)
-    oy0 = max(0, y0 - 3)
-    ox1 = min(w, x1 + 3)
-    oy1 = min(h, y1 + 3)
+    pad = max(2, int(round(3.0 * scale)))
+    ox0 = max(0, x0 - pad)
+    oy0 = max(0, y0 - pad)
+    ox1 = min(w, x1 + pad)
+    oy1 = min(h, y1 + pad)
 
     patch = page_rgb[oy0:oy1, ox0:ox1].astype(np.float32)
     if patch.size == 0:
@@ -271,11 +348,285 @@ def _sample_dark_bg_needs_halo(page_rgb: np.ndarray, bbox: BBoxPt, text_rgb: tup
     return bg_lum < 95.0
 
 
+def _is_text_occluded_on_page(
+    page_rgb: np.ndarray,
+    bbox: BBoxPt,
+    text_rgb: tuple[int, int, int],
+    scale: float = 2.0,
+    rotation_deg: float = 0.0,
+) -> bool:
+    """Return True if a text bbox is completely hidden beneath an opaque covering box in the rendered page."""
+    h, w = page_rgb.shape[:2]
+    if h == 0 or w == 0 or bbox.width <= 0.1 or bbox.height <= 0.1:
+        return False
+
+    # Inset slightly vertically on horizontal lines so adjacent lines' descenders/ascenders don't leak into the patch
+    if abs(rotation_deg) <= 1.0:
+        ins_y_top = min(1.8, bbox.height * 0.20) if bbox.height >= 4.0 else 0.0
+        ins_y_bot = min(1.2, bbox.height * 0.14) if bbox.height >= 4.0 else 0.0
+        ins_x = min(0.5, bbox.width * 0.10)
+    else:
+        ins_x = min(0.5, bbox.width * 0.10)
+        ins_y_top = min(0.5, bbox.height * 0.10)
+        ins_y_bot = min(0.5, bbox.height * 0.10)
+
+    x0 = max(0, min(w - 2, int(round((bbox.x + ins_x) * scale))))
+    x1 = max(x0 + 2, min(w, int(round((bbox.x1 - ins_x) * scale))))
+    y0 = max(0, min(h - 2, int(round((bbox.y + ins_y_top) * scale))))
+    y1 = max(y0 + 2, min(h, int(round((bbox.y1 - ins_y_bot) * scale))))
+
+    patch = page_rgb[y0:y1, x0:x1]
+    if patch.size == 0:
+        return False
+
+    flat = patch.reshape(-1, 3).astype(np.float32)
+    if float(np.std(flat)) < 3.2 and float(np.max(np.ptp(flat, axis=0))) < 12.0:
+        patch_median = np.median(flat, axis=0)
+        color_dist = float(np.linalg.norm(patch_median - np.array(text_rgb, dtype=np.float32)))
+        if color_dist > 35.0:
+            return True
+    return False
+
+
+def _clamp_bbox_to_page(box: BBoxPt, page_w: float, page_h: float) -> BBoxPt | None:
+    x0 = max(0.0, min(page_w, box.x))
+    y0 = max(0.0, min(page_h, box.y))
+    x1 = max(0.0, min(page_w, box.x1))
+    y1 = max(0.0, min(page_h, box.y1))
+    if x1 <= x0 + 0.1 or y1 <= y0 + 0.1:
+        return None
+    return BBoxPt(x=round(x0, 2), y=round(y0, 2), width=round(x1 - x0, 2), height=round(y1 - y0, 2))
+
+
+def _deduplicate_boxes(boxes: list[BBoxPt], tolerance: float = 2.5) -> list[BBoxPt]:
+    if len(boxes) <= 1:
+        return list(boxes)
+    ordered = sorted(boxes, key=lambda b: b.area(), reverse=True)
+    kept: list[BBoxPt] = []
+    for cand in ordered:
+        if any(existing.contains(cand, tolerance=tolerance) for existing in kept):
+            continue
+        kept.append(cand)
+    kept.sort(key=lambda b: (b.y, b.x))
+    return kept
+
+
+def _collect_graphic_obstacles_and_borders(
+    page: fitz.Page,
+    t_blocks: list[dict[str, Any]],
+    mockup_zones: list[BBoxPt],
+    page_rgb: np.ndarray | None = None,
+    page_rgb_scale: float = 2.0,
+) -> tuple[list[BBoxPt], list[BBoxPt]]:
+    """Collect non-text graphic obstacles (icons, art, arrows, mockups) and vector border/table line segments."""
+    page_w = float(page.rect.width)
+    page_h = float(page.rect.height)
+    page_area = max(1.0, page_w * page_h)
+
+    # Gather trimmed non-whitespace original line rects (skipping hidden/mockup/microscopic text)
+    orig_line_rects: list[BBoxPt] = []
+    for blk in t_blocks:
+        if blk.get("type", 0) != 0:
+            continue
+        for ln in blk.get("lines", []):
+            nw_spans = [
+                sp
+                for sp in ln.get("spans", [])
+                if str(sp.get("text", "")).strip() and sp.get("bbox") and len(sp["bbox"]) == 4
+            ]
+            if not nw_spans:
+                continue
+            dom = max(nw_spans, key=lambda s: len(str(s.get("text", "")).strip()))
+            if float(dom.get("size", 10.0)) < 5.0:
+                continue
+            x0 = min(float(s["bbox"][0]) for s in nw_spans)
+            y0 = min(float(s["bbox"][1]) for s in nw_spans)
+            x1 = max(float(s["bbox"][2]) for s in nw_spans)
+            y1 = max(float(s["bbox"][3]) for s in nw_spans)
+            l_bbox = BBoxPt(x=x0, y=y0, width=max(0.5, x1 - x0), height=max(0.5, y1 - y0))
+            if is_inside_mockup_zone(l_bbox, mockup_zones):
+                continue
+            if page_rgb is not None:
+                c_rgb = _color_int_to_rgb(int(dom.get("color", 0)))
+                rot_deg = _compute_rotation_deg(ln.get("dir"))
+                if _is_text_occluded_on_page(page_rgb, l_bbox, c_rgb, scale=page_rgb_scale, rotation_deg=rot_deg):
+                    continue
+            orig_line_rects.append(l_bbox)
+
+    # 1. Raster graphic obstacles (prefer real xref > 0 XObjects; skip shadow wrappers and text-box backgrounds)
+    real_img_boxes: list[BBoxPt] = []
+    shadow_img_boxes: list[BBoxPt] = []
+    try:
+        for info in page.get_image_info(xrefs=True):
+            bb = info.get("bbox")
+            if not bb or len(bb) != 4:
+                continue
+            raw_box = BBoxPt(
+                x=float(bb[0]),
+                y=float(bb[1]),
+                width=float(bb[2]) - float(bb[0]),
+                height=float(bb[3]) - float(bb[1]),
+            )
+            clamped = _clamp_bbox_to_page(raw_box, page_w, page_h)
+            if clamped is None:
+                continue
+            if clamped.width < 8.0 or clamped.height < 8.0:
+                continue
+            area = clamped.area()
+            if area < 64.0 or area >= 0.42 * page_area:
+                continue
+            if int(info.get("xref", 0)) > 0:
+                real_img_boxes.append(clamped)
+            else:
+                shadow_img_boxes.append(clamped)
+    except Exception:
+        pass
+
+    raster_obstacles: list[BBoxPt] = []
+    for box in real_img_boxes:
+        inside_lines = sum(
+            1 for lr in orig_line_rects if lr.area() > 0.0 and _intersection_area(lr, box) > 0.45 * lr.area()
+        )
+        if inside_lines >= 2:
+            continue
+        raster_obstacles.append(box)
+
+    for sh in shadow_img_boxes:
+        if any(sh.contains(rb, tolerance=3.0) for rb in real_img_boxes):
+            continue
+        if any(sh.contains(mz, tolerance=3.0) for mz in mockup_zones):
+            continue
+        # Drop-shadow layers that sit behind text callouts/badges must not become obstacles
+        has_text_inside = any(
+            lr.area() > 0.0 and _intersection_area(lr, sh) > 0.25 * lr.area() for lr in orig_line_rects
+        )
+        if has_text_inside:
+            continue
+        raster_obstacles.append(sh)
+
+    # 2. Vector border_segments and solid vector graphic_obstacles (arrows, shapes, small icons)
+    border_segments: list[BBoxPt] = []
+    raw_vec_obstacles: list[BBoxPt] = []
+    try:
+        for d in page.get_drawings():
+            r = d.get("rect")
+            if r is None:
+                continue
+            x0, y0, x1, y1 = float(r.x0), float(r.y0), float(r.x1), float(r.y1)
+            w = x1 - x0
+            h = y1 - y0
+            area = max(0.0, w) * max(0.0, h)
+            has_stroke = d.get("color") is not None
+            fill = d.get("fill")
+            has_fill = fill is not None
+
+            # Thin vertical or horizontal rules/dividers -> border_segments
+            if w <= 3.5 and h >= 14.0:
+                seg = _clamp_bbox_to_page(BBoxPt(x=x0, y=y0, width=max(1.0, w), height=h), page_w, page_h)
+                if seg is not None:
+                    border_segments.append(seg)
+                continue
+            if h <= 3.5 and w >= 20.0:
+                seg = _clamp_bbox_to_page(BBoxPt(x=x0, y=y0, width=w, height=max(1.0, h)), page_w, page_h)
+                if seg is not None:
+                    border_segments.append(seg)
+                continue
+
+            # Stroked frames/cells -> decompose into 4 edge border_segments
+            if has_stroke and w >= 25.0 and h >= 14.0 and area < 0.70 * page_area:
+                for edge in (
+                    BBoxPt(x=x0, y=y0, width=1.5, height=h),
+                    BBoxPt(x=x1 - 1.5, y=y0, width=1.5, height=h),
+                    BBoxPt(x=x0, y=y0, width=w, height=1.5),
+                    BBoxPt(x=x0, y=y1 - 1.5, width=w, height=1.5),
+                ):
+                    c_edge = _clamp_bbox_to_page(edge, page_w, page_h)
+                    if c_edge is not None:
+                        border_segments.append(c_edge)
+
+            # Compact vector art / arrows / solid badges -> candidate vector graphic obstacles
+            if w > 3.5 and h > 3.5 and w <= 120.0 and h <= 120.0 and area >= 50.0:
+                is_arrow_stroke = has_stroke and not has_fill and w <= 70.0 and h <= 35.0
+                if has_fill or is_arrow_stroke:
+                    cand = _clamp_bbox_to_page(BBoxPt(x=x0, y=y0, width=w, height=h), page_w, page_h)
+                    if cand is None:
+                        continue
+                    # Ignore pure black drop-shadow rects wrapping an already-captured raster image
+                    is_black_shadow = (
+                        has_fill
+                        and not has_stroke
+                        and isinstance(fill, (list, tuple))
+                        and len(fill) >= 3
+                        and max(float(v) for v in fill[:3]) <= 0.05
+                    )
+                    if is_black_shadow and any(
+                        cand.contains(rb, tolerance=3.0) and rb.area() >= 0.50 * cand.area()
+                        for rb in real_img_boxes
+                    ):
+                        continue
+                    raw_vec_obstacles.append(cand)
+    except Exception:
+        pass
+
+    # Merge overlapping compact vector shapes (e.g. arrow shaft + arrowhead) up to 120x120pt
+    merged_vec = list(raw_vec_obstacles)
+    changed = True
+    while changed and len(merged_vec) > 1:
+        changed = False
+        next_vec: list[BBoxPt] = []
+        used = [False] * len(merged_vec)
+        for i in range(len(merged_vec)):
+            if used[i]:
+                continue
+            cur = merged_vec[i]
+            for j in range(i + 1, len(merged_vec)):
+                if used[j]:
+                    continue
+                if cur.intersects(merged_vec[j], padding=1.5):
+                    u = _union_bbox(cur, merged_vec[j])
+                    if u.width <= 120.0 and u.height <= 120.0:
+                        cur = u
+                        used[j] = True
+                        changed = True
+            next_vec.append(cur)
+        merged_vec = next_vec
+
+    vector_obstacles: list[BBoxPt] = []
+    for vbox in merged_vec:
+        if vbox.area() < 50.0:
+            continue
+        contains_text = any(
+            lr.area() > 0.0 and _intersection_area(lr, vbox) > 0.35 * lr.area() for lr in orig_line_rects
+        )
+        if contains_text:
+            continue
+        vector_obstacles.append(vbox)
+
+    # Deduplicate border_segments (near-identical edges from adjacent table cells)
+    dedup_borders: list[BBoxPt] = []
+    seen_border_keys: set[tuple[int, int, int, int]] = set()
+    for seg in border_segments:
+        key = (
+            int(round(seg.x)),
+            int(round(seg.y)),
+            int(round(seg.x1)),
+            int(round(seg.y1)),
+        )
+        if key not in seen_border_keys:
+            seen_border_keys.add(key)
+            dedup_borders.append(seg)
+    dedup_borders.sort(key=lambda b: (b.y, b.x))
+
+    all_obstacles = _deduplicate_boxes(list(mockup_zones) + raster_obstacles + vector_obstacles, tolerance=2.5)
+    return all_obstacles, dedup_borders
+
+
 def _try_ocr_scan_page(
     page: fitz.Page,
     page_num: int,
     mockup_zones: list[BBoxPt],
     page_rgb: np.ndarray,
+    page_rgb_scale: float = 2.0,
 ) -> list[dict[str, Any]]:
     """Optional RapidOCR fallback for SCAN pages with 0 vector text blocks. Degrades cleanly if uninstalled."""
     try:
@@ -305,7 +656,7 @@ def _try_ocr_scan_page(
                 continue
             est_font_size = round(max(6.5, bbox.height * 0.78), 2)
             # Estimate foreground color from darkest vs brightest extremes in bbox
-            needs_halo = _sample_dark_bg_needs_halo(page_rgb, bbox, (255, 255, 255))
+            needs_halo = _sample_dark_bg_needs_halo(page_rgb, bbox, (255, 255, 255), scale=page_rgb_scale)
             color_hex = "#FFFFFF" if needs_halo else "#1A1A1A"
             extracted.append(
                 {
@@ -322,6 +673,9 @@ def _try_ocr_scan_page(
                     "rotation_deg": 0.0,
                     "needs_stroke_halo": needs_halo,
                     "inline_icons": [],
+                    "flow_bands": [],
+                    "orig_line_rects": [bbox],
+                    "toc_structure": None,
                 }
             )
         return extracted
@@ -359,6 +713,341 @@ def _is_title_cased_noun_phrase(text: str) -> bool:
     return cap_words >= 1
 
 
+def _collect_line_nw_chars(
+    spans: list[dict[str, Any]],
+) -> list[tuple[str, tuple[float, float, float, float]]]:
+    """Collect all non-whitespace (char, bbox) tuples from rawdict spans in left-to-right order."""
+    out: list[tuple[str, tuple[float, float, float, float]]] = []
+    for sp in spans:
+        for ch in sp.get("chars", []):
+            c = str(ch.get("c", ""))
+            bb = ch.get("bbox")
+            if c and not c.isspace() and isinstance(bb, (list, tuple)) and len(bb) == 4:
+                out.append((c, (float(bb[0]), float(bb[1]), float(bb[2]), float(bb[3]))))
+    out.sort(key=lambda item: item[1][0])
+    return out
+
+
+def _assemble_toc_rows(enriched_lines: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Assemble multi-fragment TOC / dot-leader rows (prefix + label/dots + page number) and attach toc_structure."""
+    n = len(enriched_lines)
+    if n == 0:
+        return []
+
+    consumed: set[int] = set()
+    assembled: dict[int, dict[str, Any]] = {}
+
+    for i, ml in enumerate(enriched_lines):
+        if i in consumed or abs(ml["rotation_deg"]) > 1.0:
+            continue
+        txt = ml["text"].strip()
+        if not DOT_LEADER_RUN_RE.search(txt):
+            continue
+
+        m_with_page = TOC_TRAILING_PAGE_RE.match(txt)
+        m_dots_only = None if m_with_page else TOC_TRAILING_DOTS_RE.match(txt)
+        if not m_with_page and not m_dots_only:
+            continue
+
+        if m_with_page:
+            raw_left = m_with_page.group(1).strip()
+            dots_raw = m_with_page.group(2)
+            page_num = m_with_page.group(3).strip()
+            right_idx: int | None = None
+        else:
+            assert m_dots_only is not None
+            raw_left = m_dots_only.group(1).strip()
+            dots_raw = m_dots_only.group(2)
+            # Search for the nearest unobstructed page-number fragment to the right on the same row
+            best_r_idx: int | None = None
+            best_r_gap = 1e9
+            for j, cand in enumerate(enriched_lines):
+                if j == i or j in consumed or abs(cand["rotation_deg"]) > 1.0:
+                    continue
+                if _vertical_overlap_ratio(ml["bbox"], cand["bbox"]) < 0.65:
+                    continue
+                if abs(cand["font_size_pt"] - ml["font_size_pt"]) > 2.5:
+                    continue
+                gap = cand["bbox"].x - ml["bbox"].x1
+                if -2.0 <= gap <= 95.0 and TOC_PAGE_NUM_RE.fullmatch(cand["text"].strip()):
+                    blocked = any(
+                        k not in (i, j)
+                        and k not in consumed
+                        and _vertical_overlap_ratio(ml["bbox"], other["bbox"]) >= 0.55
+                        and other["bbox"].x >= ml["bbox"].x1 - 1.0
+                        and other["bbox"].x1 <= cand["bbox"].x + 1.0
+                        for k, other in enumerate(enriched_lines)
+                    )
+                    if not blocked and gap < best_r_gap:
+                        best_r_gap = gap
+                        best_r_idx = j
+            if best_r_idx is None:
+                continue
+            right_idx = best_r_idx
+            page_num = enriched_lines[right_idx]["text"].strip()
+
+        # Strip any residual trailing dot-run stuck onto raw_left (e.g. "DEFCON Status... .......")
+        raw_left_clean = re.sub(r"\.{2,}$", "", raw_left).strip()
+        if not any(ch.isalnum() for ch in raw_left_clean):
+            continue
+
+        dot_style = "spaced" if ". ." in dots_raw else "tight"
+        nw_chars = _collect_line_nw_chars(ml["spans"])
+
+        # Resolve inline prefix vs separate left prefix fragment
+        prefix = ""
+        prefix_x: float | None = None
+        label_x = float(ml["bbox"].x)
+        label = raw_left_clean
+        left_idx: int | None = None
+
+        m_inline_pref = TOC_INLINE_PREFIX_RE.match(raw_left_clean)
+        if m_inline_pref:
+            prefix = m_inline_pref.group(1).strip()
+            label = m_inline_pref.group(2).strip()
+            prefix_x = float(ml["bbox"].x)
+            pref_nw = "".join(ch for ch in prefix if not ch.isspace())
+            if nw_chars and len(nw_chars) > len(pref_nw):
+                prefix_x = nw_chars[0][1][0]
+                label_x = nw_chars[len(pref_nw)][1][0]
+            else:
+                nw_spans = [s for s in ml["spans"] if str(s.get("text", "")).strip()]
+                if len(nw_spans) >= 2 and str(nw_spans[0].get("text", "")).strip() == prefix:
+                    label_x = float(nw_spans[1]["bbox"][0])
+                else:
+                    label_x = float(ml["bbox"].x) + (len(prefix) + 1) * ml["font_size_pt"] * 0.55
+        else:
+            best_l_idx: int | None = None
+            best_l_gap = 1e9
+            for j, cand in enumerate(enriched_lines):
+                if j == i or j == right_idx or j in consumed or abs(cand["rotation_deg"]) > 1.0:
+                    continue
+                if _vertical_overlap_ratio(ml["bbox"], cand["bbox"]) < 0.65:
+                    continue
+                if abs(cand["font_size_pt"] - ml["font_size_pt"]) > 2.5:
+                    continue
+                gap = ml["bbox"].x - cand["bbox"].x1
+                if -2.0 <= gap <= 35.0 and TOC_PREFIX_RE.fullmatch(cand["text"].strip()):
+                    if gap < best_l_gap:
+                        best_l_gap = gap
+                        best_l_idx = j
+            if best_l_idx is not None:
+                left_idx = best_l_idx
+                prefix = enriched_lines[left_idx]["text"].strip()
+                prefix_x = float(enriched_lines[left_idx]["bbox"].x)
+                label_x = float(ml["bbox"].x)
+
+        if not any(ch.isalnum() for ch in label):
+            continue
+
+        # Resolve dots_x1, page_x, page_x1
+        if right_idx is not None:
+            r_box = enriched_lines[right_idx]["bbox"]
+            dots_x1 = float(ml["bbox"].x1)
+            page_x = float(r_box.x)
+            page_x1 = float(r_box.x1)
+        else:
+            page_nw = "".join(ch for ch in page_num if not ch.isspace())
+            if nw_chars and len(nw_chars) > len(page_nw) and "".join(c for c, _ in nw_chars[-len(page_nw) :]) == page_nw:
+                page_x = nw_chars[-len(page_nw)][1][0]
+                page_x1 = nw_chars[-1][1][2]
+                dots_x1 = nw_chars[-len(page_nw) - 1][1][2]
+            else:
+                page_x1 = float(ml["bbox"].x1)
+                page_x = max(float(ml["bbox"].x), page_x1 - len(page_num) * ml["font_size_pt"] * 0.55)
+                dots_x1 = max(float(ml["bbox"].x), page_x - ml["font_size_pt"] * 0.4)
+
+        merged_box = ml["bbox"]
+        merged_spans = list(ml["spans"])
+        merged_icons = list(ml["inline_icons"])
+        if left_idx is not None:
+            consumed.add(left_idx)
+            merged_box = _union_bbox(enriched_lines[left_idx]["bbox"], merged_box)
+            merged_spans = list(enriched_lines[left_idx]["spans"]) + merged_spans
+            merged_icons = list(enriched_lines[left_idx]["inline_icons"]) + merged_icons
+        if right_idx is not None:
+            consumed.add(right_idx)
+            merged_box = _union_bbox(merged_box, enriched_lines[right_idx]["bbox"])
+            merged_spans = merged_spans + list(enriched_lines[right_idx]["spans"])
+            merged_icons = merged_icons + list(enriched_lines[right_idx]["inline_icons"])
+
+        dots_norm = ". . . ." if dot_style == "spaced" else "...."
+        norm_text = f"{prefix} {label} {dots_norm} {page_num}" if prefix else f"{label} {dots_norm} {page_num}"
+
+        row_item = dict(ml)
+        row_item["bbox"] = merged_box
+        row_item["spans"] = merged_spans
+        row_item["inline_icons"] = merged_icons
+        row_item["text"] = norm_text
+        row_item["toc_structure"] = {
+            "prefix": prefix,
+            "prefix_x": round(prefix_x, 2) if prefix_x is not None else None,
+            "label_x": round(label_x, 2),
+            "dots_x1": round(dots_x1, 2),
+            "page_num": page_num,
+            "page_x": round(page_x, 2),
+            "page_x1": round(page_x1, 2),
+            "dot_style": dot_style,
+        }
+        assembled[i] = row_item
+
+    # Normalize right-edge page_x1 within each TOC column so 1-digit and 2-digit page numbers align flush-right
+    toc_cols: list[list[dict[str, Any]]] = []
+    for row_item in sorted(assembled.values(), key=lambda r: float(r["bbox"].x)):
+        ts = row_item.get("toc_structure")
+        if not isinstance(ts, dict):
+            continue
+        placed_col = False
+        for col in toc_cols:
+            ref_ts = col[0]["toc_structure"]
+            if (
+                abs(float(row_item["bbox"].x) - float(col[0]["bbox"].x)) <= 50.0
+                and abs(float(ts["dots_x1"]) - float(ref_ts["dots_x1"])) <= 35.0
+            ):
+                col.append(row_item)
+                placed_col = True
+                break
+        if not placed_col:
+            toc_cols.append([row_item])
+
+    for col in toc_cols:
+        if len(col) >= 2:
+            col_max_px1 = round(max(float(r["toc_structure"]["page_x1"]) for r in col), 2)
+            for r in col:
+                r["toc_structure"]["page_x1"] = col_max_px1
+                new_w = max(r["bbox"].width, col_max_px1 - r["bbox"].x)
+                r["bbox"] = BBoxPt(x=r["bbox"].x, y=r["bbox"].y, width=new_w, height=r["bbox"].height)
+
+    out: list[dict[str, Any]] = []
+    for idx in range(n):
+        if idx in consumed:
+            continue
+        out.append(assembled.get(idx, enriched_lines[idx]))
+    return out
+
+
+def _compute_flow_bands(
+    lines: list[dict[str, Any]],
+    graphic_obstacles: list[BBoxPt],
+    alignment: str,
+) -> list[BBoxPt]:
+    """Build non-rectangular horizontal flow bands when a block wraps around a left/right graphic obstacle."""
+    if len(lines) < 2 or alignment == "center" or abs(lines[0]["rotation_deg"]) > 1.0:
+        return []
+
+    block_max_x1 = max(l["bbox"].x1 for l in lines)
+
+    # Compute per-line effective right boundary clipped by any graphic_obstacle on the right
+    line_right_caps: list[float] = []
+    for ln in lines:
+        lb: BBoxPt = ln["bbox"]
+        right_obs = [
+            obs
+            for obs in graphic_obstacles
+            if (min(lb.y1, obs.y1) - max(lb.y, obs.y) > 1.5)
+            and obs.x >= lb.x1 - 4.0
+            and obs.x < block_max_x1 - 6.0
+        ]
+        if right_obs:
+            min_obs_x = min(o.x for o in right_obs)
+            line_right_caps.append(max(lb.x1, min(block_max_x1, min_obs_x - 3.0)))
+        else:
+            line_right_caps.append(block_max_x1)
+
+    band_groups: list[list[dict[str, Any]]] = [[lines[0]]]
+    band_x0 = lines[0]["bbox"].x
+    band_cap = line_right_caps[0]
+
+    for idx in range(1, len(lines)):
+        ln = lines[idx]
+        cur_x0 = ln["bbox"].x
+        cur_cap = line_right_caps[idx]
+        if abs(cur_x0 - band_x0) >= 12.0 or abs(cur_cap - band_cap) >= 16.0:
+            band_groups.append([ln])
+            band_x0 = cur_x0
+            band_cap = cur_cap
+        else:
+            band_groups[-1].append(ln)
+
+    if len(band_groups) < 2:
+        return []
+
+    bands: list[BBoxPt] = []
+    for b_lines in band_groups:
+        bx0 = min(l["bbox"].x for l in b_lines)
+        by0 = min(l["bbox"].y for l in b_lines)
+        by1 = max(l["bbox"].y1 for l in b_lines)
+        band_raw_x1 = max(l["bbox"].x1 for l in b_lines)
+
+        right_obs = [
+            obs
+            for obs in graphic_obstacles
+            if (min(by1, obs.y1) - max(by0, obs.y) > 1.5)
+            and obs.x >= band_raw_x1 - 4.0
+            and obs.x < block_max_x1 - 6.0
+        ]
+        if right_obs:
+            bx1 = max(band_raw_x1, min(block_max_x1, min(o.x for o in right_obs) - 3.0))
+        else:
+            bx1 = block_max_x1
+
+        bands.append(
+            BBoxPt(
+                x=round(bx0, 2),
+                y=round(by0, 2),
+                width=round(max(1.0, bx1 - bx0), 2),
+                height=round(max(1.0, by1 - by0), 2),
+            )
+        )
+
+    left_diff = max(b.x for b in bands) - min(b.x for b in bands)
+    right_diff = max(b.x1 for b in bands) - min(b.x1 for b in bands)
+    if left_diff < 10.0 and right_diff < 10.0:
+        return []
+
+    # Avoid emitting flow_bands for a trivial 1-line paragraph first-line indent with no obstacle in the notch
+    if len(bands) == 2 and len(band_groups[0]) == 1 and right_diff < 10.0 and left_diff < 22.0:
+        notch_x0 = min(bands[0].x, bands[1].x) - 4.0
+        notch_x1 = max(bands[0].x, bands[1].x) + 4.0
+        notch = BBoxPt(
+            x=notch_x0,
+            y=bands[0].y - 4.0,
+            width=max(1.0, notch_x1 - notch_x0),
+            height=bands[0].height + 8.0,
+        )
+        if not any(obs.intersects(notch) and _intersection_area(obs, notch) >= 25.0 for obs in graphic_obstacles):
+            return []
+
+    return bands
+
+
+def _is_stacked_centered_item_list(lines: list[dict[str, Any]], alignment: str) -> bool:
+    """Return True when a centered multi-line block is a stacked component/credits item list needing '\\n' joins."""
+    if alignment != "center" or len(lines) < 2:
+        return False
+    txts = [l["text"].strip() for l in lines if l["text"].strip()]
+    if len(txts) < 2:
+        return False
+
+    half_threshold = math.ceil(len(txts) * 0.5)
+    # 1. >= 50% of lines end with "(count)" or ":" (e.g. "Containing:", "Dagger (2)", "Diplomacy (1)")
+    if sum(1 for t in txts if PAREN_COUNT_END_RE.search(t) or t.endswith(":")) >= half_threshold:
+        return True
+    # 2. >= 50% of lines start with quantity + label (e.g. "4 Conflict I", "4 large (worth 5)", "8 Arrakis Liaison")
+    if sum(1 for t in txts if ITEM_QTY_START_RE.match(t)) >= half_threshold:
+        return True
+    # 3. Short stacked title/credit lines (<= 32 chars avg, no sentence-ending punctuation, no lowercase continuation)
+    avg_len = sum(len(t) for t in txts) / len(txts)
+    if (
+        avg_len <= 32.0
+        and lines[0]["font_size_pt"] <= 14.0
+        and not any(t[-1] in ".!?;" for t in txts)
+        and not any(t[0].islower() for t in txts[1:])
+    ):
+        return True
+    return False
+
+
 def _extract_page_logical_blocks(
     page: fitz.Page,
     page_num: int,
@@ -367,20 +1056,24 @@ def _extract_page_logical_blocks(
     assets_dir: Path,
     page_rgb: np.ndarray,
     image_rects: list[BBoxPt] | None = None,
+    graphic_obstacles: list[BBoxPt] | None = None,
+    page_rgb_scale: float = 2.0,
 ) -> list[dict[str, Any]]:
     """Extract, icon-splice, and group text lines into clean logical blocks outside mockup zones."""
     all_small_graphics = [
         g for g in collect_page_small_graphics(page) if not is_inside_mockup_zone(g, mockup_zones)
     ]
-    # Use trimmed mockup_zones + compact vector/raster icons (excluding bloated shadow wrappers) as wrap obstacles
-    obstacle_rects: list[BBoxPt] = list(mockup_zones)
-    if image_rects:
-        page_area = max(1.0, float(page.rect.width) * float(page.rect.height))
+
+    effective_obstacles: list[BBoxPt] = list(graphic_obstacles) if graphic_obstacles is not None else list(mockup_zones)
+    if graphic_obstacles is None and image_rects:
         for ir in image_rects:
             if 600.0 <= ir.area() < 4000.0 and not any(mz.contains(ir, tolerance=4.0) for mz in mockup_zones):
-                obstacle_rects.append(ir)
+                effective_obstacles.append(ir)
+    non_mockup_obstacles = [
+        obs for obs in effective_obstacles if not any(mz.contains(obs, tolerance=3.0) for mz in mockup_zones)
+    ]
 
-    # Step 1: Collect raw lines outside protected mockup zones
+    # Step 1: Collect raw lines outside protected mockup zones & filter occluded/invisible text
     raw_lines: list[dict[str, Any]] = []
     for b_idx, blk in enumerate(text_blocks):
         if blk.get("type", 0) != 0:
@@ -388,10 +1081,6 @@ def _extract_page_logical_blocks(
         for ln in blk.get("lines", []):
             kept_spans: list[dict[str, Any]] = []
             for sp in ln.get("spans", []):
-                txt = str(sp.get("text", ""))
-                if not txt or not txt.strip() and txt != " ":
-                    # Keep space spans only if accompanied by non-empty spans on same line
-                    pass
                 sb = sp.get("bbox")
                 if not sb or len(sb) != 4:
                     continue
@@ -404,6 +1093,12 @@ def _extract_page_logical_blocks(
                 if is_inside_mockup_zone(sp_bbox, mockup_zones):
                     continue
                 kept_spans.append(sp)
+
+            # Trim leading/trailing whitespace-only spans so line/span bounds never include empty gutter spaces
+            while kept_spans and not str(kept_spans[0].get("text", "")).strip():
+                kept_spans.pop(0)
+            while kept_spans and not str(kept_spans[-1].get("text", "")).strip():
+                kept_spans.pop()
 
             non_ws_spans = [s for s in kept_spans if str(s.get("text", "")).strip()]
             if not non_ws_spans:
@@ -443,6 +1138,9 @@ def _extract_page_logical_blocks(
             f_flags = int(dom.get("flags", 0))
             c_rgb = _color_int_to_rgb(int(dom.get("color", 0)))
             rot_deg = _compute_rotation_deg(ln.get("dir"))
+
+            if _is_text_occluded_on_page(page_rgb, l_bbox, c_rgb, scale=page_rgb_scale, rotation_deg=rot_deg):
+                continue
 
             raw_lines.append(
                 {
@@ -546,27 +1244,31 @@ def _extract_page_logical_blocks(
 
         ml["text"] = line_text_clean
         ml["inline_icons"] = line_icons
+        ml["toc_structure"] = None
         enriched_lines.append(ml)
 
     if not enriched_lines:
         return []
 
+    # Step 3.5: Assemble multi-column TOC / dot-leader rows (prefix + label/dots + page_num)
+    enriched_lines = _assemble_toc_rows(enriched_lines)
+
     # Step 4: Group lines belonging to the same column/paragraph block (robust to multi-column Y interleaving,
-    # dot-leader index/TOC rows, and text wrapping around floating cards/illustrations)
+    # dot-leader index/TOC rows, large floating card mockup splits, and smaller graphic runaround bands)
     enriched_lines.sort(key=lambda r: (r["orig_block"], r["bbox"].y, r["bbox"].x))
     grouped_blocks: list[dict[str, Any]] = []
 
     for ln in enriched_lines:
         starts_new_bullet = bool(BULLET_START_RE.match(ln["text"]))
-        is_dot_leader_ln = bool(DOT_LEADER_LINE_RE.search(ln["text"]))
+        is_toc_ln = bool(ln.get("toc_structure")) or bool(DOT_LEADER_LINE_RE.search(ln["text"]))
         matched_grp: dict[str, Any] | None = None
 
-        if not starts_new_bullet and not is_dot_leader_ln:
+        if not starts_new_bullet and not is_toc_ln:
             for cand_grp in reversed(grouped_blocks):
                 if cand_grp["orig_block"] != ln["orig_block"]:
                     break
                 prev_ln = cand_grp["lines"][-1]
-                if DOT_LEADER_LINE_RE.search(prev_ln["text"]):
+                if prev_ln.get("toc_structure") or DOT_LEADER_LINE_RE.search(prev_ln["text"]):
                     continue
                 v_gap = ln["bbox"].y - prev_ln["bbox"].y1
                 same_style = (
@@ -594,30 +1296,75 @@ def _extract_page_logical_blocks(
                 ):
                     continue
 
-                # Split paragraphs that wrap around floating cards/illustrations instead of forming an L-shaped collision box
-                left_jump = abs(ln["bbox"].x - prev_ln["bbox"].x)
-                if left_jump >= max(24.0, prev_ln["font_size_pt"] * 2.2):
-                    continue
-
-                grp_max_x1 = max(l["bbox"].x1 for l in cand_grp["lines"])
-                if len(cand_grp["lines"]) >= 2 and (ln["bbox"].x1 - grp_max_x1) >= 30.0:
-                    continue
-
-                if obstacle_rects:
+                # Case 1 (SPLIT): union newly collides with a large protected mockup_zone
+                if mockup_zones:
                     cand_union = _union_bbox(cand_grp["bbox"], ln["bbox"])
-                    hits_new_obstacle = False
-                    for obs in obstacle_rects:
-                        u_ov = _intersection_area(cand_union, obs)
+                    hits_new_mockup = False
+                    for mz in mockup_zones:
+                        u_ov = _intersection_area(cand_union, mz)
                         if u_ov > 80.0:
                             base_ov = max(
-                                _intersection_area(cand_grp["bbox"], obs),
-                                _intersection_area(ln["bbox"], obs),
+                                _intersection_area(cand_grp["bbox"], mz),
+                                _intersection_area(ln["bbox"], mz),
                             )
                             if u_ov > base_ov + 80.0:
-                                hits_new_obstacle = True
+                                hits_new_mockup = True
                                 break
-                    if hits_new_obstacle:
+                    if hits_new_mockup:
                         continue
+
+                ln_cx = ln["bbox"].x + ln["bbox"].width * 0.5
+                prev_cx = prev_ln["bbox"].x + prev_ln["bbox"].width * 0.5
+                grp_cx = cand_grp["bbox"].x + cand_grp["bbox"].width * 0.5
+                is_centered_stack = abs(ln_cx - prev_cx) <= 5.0 and abs(ln_cx - grp_cx) <= 6.0
+
+                # Left-margin jump: keep together for centered stacked lists or Case 2 runaround around a non-mockup icon
+                left_jump = abs(ln["bbox"].x - prev_ln["bbox"].x)
+                if left_jump >= max(24.0, prev_ln["font_size_pt"] * 2.2) and not is_centered_stack:
+                    if ln["bbox"].x < prev_ln["bbox"].x:
+                        notch = BBoxPt(
+                            x=ln["bbox"].x - 4.0,
+                            y=cand_grp["bbox"].y - 4.0,
+                            width=(prev_ln["bbox"].x - ln["bbox"].x) + 8.0,
+                            height=cand_grp["bbox"].height + 8.0,
+                        )
+                    else:
+                        notch = BBoxPt(
+                            x=prev_ln["bbox"].x - 4.0,
+                            y=ln["bbox"].y - 4.0,
+                            width=(ln["bbox"].x - prev_ln["bbox"].x) + 8.0,
+                            height=max(ln["bbox"].height, 20.0) + 8.0,
+                        )
+                    has_left_notch_obs = any(
+                        obs.intersects(notch) and _intersection_area(obs, notch) >= 40.0
+                        for obs in non_mockup_obstacles
+                    )
+                    if not has_left_notch_obs:
+                        continue
+
+                # Right-edge expansion: Case 1 splits around mockup_zones; Case 2 keeps non-mockup icon runarounds together
+                grp_max_x1 = max(l["bbox"].x1 for l in cand_grp["lines"])
+                if len(cand_grp["lines"]) >= 2 and (ln["bbox"].x1 - grp_max_x1) >= 30.0:
+                    has_right_mockup = any(
+                        grp_max_x1 - 12.0 <= mz.x <= ln["bbox"].x1 + 25.0
+                        and (min(cand_grp["bbox"].y1, mz.y1) - max(cand_grp["bbox"].y, mz.y) > 4.0)
+                        for mz in mockup_zones
+                    )
+                    if has_right_mockup:
+                        continue
+                    if not is_centered_stack:
+                        right_notch = BBoxPt(
+                            x=grp_max_x1 - 6.0,
+                            y=cand_grp["bbox"].y - 4.0,
+                            width=(ln["bbox"].x1 - grp_max_x1) + 18.0,
+                            height=cand_grp["bbox"].height + 8.0,
+                        )
+                        has_right_graphic_obs = any(
+                            obs.intersects(right_notch) and _intersection_area(obs, right_notch) >= 40.0
+                            for obs in non_mockup_obstacles
+                        )
+                        if not has_right_graphic_obs:
+                            continue
 
                 matched_grp = cand_grp
                 break
@@ -634,7 +1381,7 @@ def _extract_page_logical_blocks(
                 }
             )
 
-    # Step 5: Materialize block attributes (text join, column-aware alignment, halo detection)
+    # Step 5: Materialize block attributes (text join, column-aware alignment, flow_bands, halo detection)
     page_width = float(page.rect.width)
     # Estimate body text column intervals so column-centered headings (e.g. left/right half of a 2-col spread) are recognized
     body_cols: list[tuple[float, float]] = []
@@ -655,10 +1402,13 @@ def _extract_page_logical_blocks(
         lines = grp["lines"]
         bbox = grp["bbox"]
         first = lines[0]
+        toc_struct = first.get("toc_structure") if len(lines) == 1 else None
 
-        # Infer text alignment first (also guides multi-line credit joins)
+        # Infer text alignment first (also guides stacked centered list joins and flow_bands)
         alignment = "left"
-        if len(lines) >= 2:
+        if toc_struct is not None:
+            alignment = "left"
+        elif len(lines) >= 2:
             lefts = [l["bbox"].x for l in lines]
             rights = [l["bbox"].x1 for l in lines]
             centers = [(l["bbox"].x + l["bbox"].x1) * 0.5 for l in lines]
@@ -666,7 +1416,13 @@ def _extract_page_logical_blocks(
             center_spread = max(centers) - min(centers)
             right_spread = max(rights) - min(rights)
             is_bullet_or_num = bool(BULLET_START_RE.match(lines[0]["text"]))
-            if not is_bullet_or_num and center_spread <= 3.0 and left_spread > 4.0:
+            is_centered_geom = (center_spread <= 3.0 and left_spread > 4.0) or (
+                center_spread <= 1.5
+                and left_spread >= 1.5
+                and right_spread >= 1.5
+                and center_spread <= min(left_spread, right_spread) * 0.45
+            )
+            if not is_bullet_or_num and is_centered_geom:
                 alignment = "center"
             elif not is_bullet_or_num and right_spread <= 2.5 and left_spread > 4.0:
                 alignment = "right"
@@ -683,12 +1439,15 @@ def _extract_page_logical_blocks(
                             alignment = "center"
                             break
 
-        # Join wrapped lines cleanly (de-hyphenating end-of-line word splits when lowercase continues)
+        # Join wrapped lines cleanly (preserving '\n' for stacked centered item lists, de-hyphenating prose)
+        use_newline_join = _is_stacked_centered_item_list(lines, alignment)
         joined = lines[0]["text"]
         all_icons: list[InlineIconRef] = list(lines[0]["inline_icons"])
         for nxt_ln in lines[1:]:
             nxt_txt = nxt_ln["text"]
-            if (
+            if use_newline_join:
+                joined = f"{joined}\n{nxt_txt}"
+            elif (
                 joined.endswith("-")
                 and len(joined) >= 2
                 and joined[-2].isalpha()
@@ -700,7 +1459,9 @@ def _extract_page_logical_blocks(
                 joined = f"{joined} {nxt_txt}"
             all_icons.extend(nxt_ln["inline_icons"])
 
-        needs_halo = _sample_dark_bg_needs_halo(page_rgb, bbox, first["text_rgb"])
+        flow_bands = _compute_flow_bands(lines, effective_obstacles, alignment)
+        orig_line_rects = [l["bbox"] for l in lines]
+        needs_halo = _sample_dark_bg_needs_halo(page_rgb, bbox, first["text_rgb"], scale=page_rgb_scale)
 
         out_blocks.append(
             {
@@ -717,6 +1478,9 @@ def _extract_page_logical_blocks(
                 "rotation_deg": first["rotation_deg"],
                 "needs_stroke_halo": needs_halo,
                 "inline_icons": all_icons,
+                "flow_bands": flow_bands,
+                "orig_line_rects": orig_line_rects,
+                "toc_structure": toc_struct,
             }
         )
 
@@ -755,6 +1519,11 @@ def _assign_block_categories(
         txt = blk["text"].strip()
         bbox: BBoxPt = blk["bbox"]
         folded = txt.casefold()
+
+        # 0. Structured TOC / dot-leader row
+        if blk.get("toc_structure") is not None:
+            blk["category"] = "TOC_ROW"
+            continue
 
         # 1. Explicit glossary KEEP_ORIGINAL short entry -> CARD_NAME
         if folded in glossary_keep_set and len(txt.split()) <= 6:
@@ -920,11 +1689,57 @@ def extract_pdf(
             rotation = int(page.rotation)
             is_spread = width_pt > height_pt * 1.15
 
-            p_dict = page.get_text("dict")
-            t_blocks = p_dict.get("blocks", [])
+            raw_dict = page.get_text("rawdict")
+            t_blocks = _normalize_rawdict_blocks(raw_dict)
             image_rects, drawing_rects = _collect_image_and_drawing_rects(page)
             page_kind = _classify_page_kind(page, t_blocks, image_rects)
             mockup_zones = find_protected_mockup_zones(page, t_blocks, image_rects, drawing_rects)
+
+            # Render 144-DPI RGB snapshot once per page for occlusion filtering & dark-background stroke halo sampling
+            page_rgb_scale = 2.0
+            pix = page.get_pixmap(matrix=fitz.Matrix(page_rgb_scale, page_rgb_scale), alpha=False)
+            page_rgb = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3)
+
+            graphic_obstacles, border_segments = _collect_graphic_obstacles_and_borders(
+                page=page,
+                t_blocks=t_blocks,
+                mockup_zones=mockup_zones,
+                page_rgb=page_rgb,
+                page_rgb_scale=page_rgb_scale,
+            )
+
+            logical_blocks = _extract_page_logical_blocks(
+                page=page,
+                page_num=page_num,
+                text_blocks=t_blocks,
+                mockup_zones=mockup_zones,
+                assets_dir=assets_dir,
+                page_rgb=page_rgb,
+                image_rects=image_rects,
+                graphic_obstacles=graphic_obstacles,
+                page_rgb_scale=page_rgb_scale,
+            )
+
+            if not logical_blocks and page_kind == "SCAN":
+                logical_blocks = _try_ocr_scan_page(
+                    page,
+                    page_num,
+                    mockup_zones,
+                    page_rgb,
+                    page_rgb_scale=page_rgb_scale,
+                )
+
+            # Exclude small icons that were extracted as reflowable inline icons from static graphic_obstacles
+            inline_icon_boxes = [
+                ic.orig_bbox_pt for blk in logical_blocks for ic in blk.get("inline_icons", [])
+            ]
+            if inline_icon_boxes:
+                graphic_obstacles = [
+                    obs
+                    for obs in graphic_obstacles
+                    if obs.area() >= 700.0
+                    or not any(obs.intersects(icb, padding=1.0) for icb in inline_icon_boxes)
+                ]
 
             page_infos.append(
                 PageInfo(
@@ -935,25 +1750,10 @@ def extract_pdf(
                     page_kind=page_kind,
                     is_spread=is_spread,
                     protected_mockup_zones=mockup_zones,
+                    graphic_obstacles=graphic_obstacles,
+                    border_segments=border_segments,
                 )
             )
-
-            # Render lightweight 72-DPI RGB snapshot once per page for dark-background stroke halo sampling
-            pix = page.get_pixmap(matrix=fitz.Matrix(1.0, 1.0), alpha=False)
-            page_rgb = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3)
-
-            logical_blocks = _extract_page_logical_blocks(
-                page=page,
-                page_num=page_num,
-                text_blocks=t_blocks,
-                mockup_zones=mockup_zones,
-                assets_dir=assets_dir,
-                page_rgb=page_rgb,
-                image_rects=image_rects,
-            )
-
-            if not logical_blocks and page_kind == "SCAN":
-                logical_blocks = _try_ocr_scan_page(page, page_num, mockup_zones, page_rgb)
 
             _assign_block_categories(
                 page_blocks=logical_blocks,
@@ -1016,6 +1816,9 @@ def extract_pdf(
             inline_icons=blk["inline_icons"],
             auto_locked=auto_locked,
             locked_translation=locked_val,
+            flow_bands=blk.get("flow_bands", []),
+            orig_line_rects=blk.get("orig_line_rects", []),
+            toc_structure=blk.get("toc_structure"),
         )
         all_records.append(rec)
 

@@ -253,6 +253,17 @@ def _clean_residual_patch_on_vector_page(
     page.insert_image(target_rect, stream=buf.getvalue(), overlay=True)
 
 
+def _resolve_vector_clean_rects(block: TextBlockRecord) -> list[BBoxPt]:
+    """Use per-band or per-line sub-rects for non-rectangular blocks so icons/cards in cutouts stay untouched."""
+    if block.flow_bands:
+        return list(block.flow_bands)
+    if block.orig_line_rects and block.bbox_pt.area() > 0.0:
+        lines_area = sum(r.area() for r in block.orig_line_rects)
+        if lines_area < 0.80 * block.bbox_pt.area():
+            return list(block.orig_line_rects)
+    return [block.bbox_pt]
+
+
 def _clean_vector_or_hybrid_page(
     page: fitz.Page,
     page_info: PageInfo,
@@ -266,32 +277,42 @@ def _clean_vector_or_hybrid_page(
     has_redactions = False
 
     for block in blocks:
-        if _is_protected(block.bbox_pt, protected):
+        if not block.flow_bands and _is_protected(block.bbox_pt, protected):
             continue
 
-        padded_bbox = fitz.Rect(
-            block.bbox_pt.x - 0.5,
-            block.bbox_pt.y - 0.5,
-            block.bbox_pt.x1 + 0.5,
-            block.bbox_pt.y1 + 0.5,
-        )
-        safe_rect = _clip_rect_away_from_protected(padded_bbox, page.rect, protected)
-        if safe_rect is None:
-            continue
+        clean_rects = _resolve_vector_clean_rects(block)
+        cleaned_any_subrect = False
+        for sub_bbox in clean_rects:
+            if _is_protected(sub_bbox, protected):
+                continue
 
-        had_pdf_text = bool(page.get_text("text", clip=safe_rect).strip())
-        page.add_redact_annot(safe_rect, fill=False)
-        has_redactions = True
-
-        # If text was baked into a raster/hybrid layer (no PDF text spans), queue seamless patch clean
-        if not had_pdf_text or page_info.page_kind.upper() == "HYBRID":
-            exact_rect = _clip_rect_away_from_protected(
-                fitz.Rect(block.bbox_pt.to_rect_tuple()),
-                page.rect,
-                protected,
+            padded_bbox = fitz.Rect(
+                sub_bbox.x - 0.5,
+                sub_bbox.y - 0.5,
+                sub_bbox.x1 + 0.5,
+                sub_bbox.y1 + 0.5,
             )
-            if exact_rect is not None and not had_pdf_text:
-                residual_targets.append((exact_rect, block.font_size_pt, False))
+            safe_rect = _clip_rect_away_from_protected(padded_bbox, page.rect, protected)
+            if safe_rect is None:
+                continue
+
+            had_pdf_text = bool(page.get_text("text", clip=safe_rect).strip())
+            page.add_redact_annot(safe_rect, fill=False)
+            has_redactions = True
+            cleaned_any_subrect = True
+
+            # If text was baked into a raster/hybrid layer (no PDF text spans), queue seamless patch clean
+            if not had_pdf_text or page_info.page_kind.upper() == "HYBRID":
+                exact_rect = _clip_rect_away_from_protected(
+                    fitz.Rect(sub_bbox.to_rect_tuple()),
+                    page.rect,
+                    protected,
+                )
+                if exact_rect is not None and not had_pdf_text:
+                    residual_targets.append((exact_rect, block.font_size_pt, False))
+
+        if not cleaned_any_subrect:
+            continue
 
         # Always erase old inline icon positions (padded by 2.2pt for vector strokes) so they never ghost behind reflowed Vietnamese text
         for icon in block.inline_icons:
@@ -343,9 +364,18 @@ def _clean_scan_page_to_doc(
 
     regions: list[tuple[BBoxPt, float, bool]] = []
     for block in blocks:
-        if _is_protected(block.bbox_pt, protected):
-            continue
-        regions.append((block.bbox_pt, block.font_size_pt, False))
+        if block.flow_bands:
+            added_band = False
+            for band in block.flow_bands:
+                if not _is_protected(band, protected):
+                    regions.append((band, block.font_size_pt, False))
+                    added_band = True
+            if not added_band:
+                continue
+        else:
+            if _is_protected(block.bbox_pt, protected):
+                continue
+            regions.append((block.bbox_pt, block.font_size_pt, False))
         for icon in block.inline_icons:
             if not _is_protected(icon.orig_bbox_pt, protected):
                 regions.append((icon.orig_bbox_pt, block.font_size_pt, True))

@@ -108,9 +108,14 @@ class TextBlockRecord:
     inline_icons: list[InlineIconRef] = field(default_factory=list)
     auto_locked: bool = False
     locked_translation: str = ""
+    flow_bands: list[BBoxPt] = field(default_factory=list)
+    orig_line_rects: list[BBoxPt] = field(default_factory=list)
+    toc_structure: dict[str, Any] | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> TextBlockRecord:
+        raw_toc = data.get("toc_structure")
+        toc_val = dict(raw_toc) if isinstance(raw_toc, dict) else None
         return cls(
             block_id=str(data["block_id"]),
             str_id=str(data["str_id"]),
@@ -131,12 +136,19 @@ class TextBlockRecord:
             inline_icons=[InlineIconRef.from_dict(item) for item in data.get("inline_icons", [])],
             auto_locked=bool(data.get("auto_locked", False)),
             locked_translation=str(data.get("locked_translation", "")),
+            flow_bands=[BBoxPt.from_dict(b) for b in data.get("flow_bands", [])],
+            orig_line_rects=[BBoxPt.from_dict(b) for b in data.get("orig_line_rects", [])],
+            toc_structure=toc_val,
         )
 
     def to_dict(self) -> dict[str, Any]:
         payload = asdict(self)
         payload["bbox_pt"] = self.bbox_pt.to_dict()
         payload["inline_icons"] = [icon.to_dict() for icon in self.inline_icons]
+        payload["flow_bands"] = [b.to_dict() for b in self.flow_bands]
+        payload["orig_line_rects"] = [b.to_dict() for b in self.orig_line_rects]
+        if self.toc_structure is None:
+            payload.pop("toc_structure", None)
         return payload
 
 
@@ -149,6 +161,8 @@ class PageInfo:
     page_kind: str = "VECTOR"
     is_spread: bool = False
     protected_mockup_zones: list[BBoxPt] = field(default_factory=list)
+    graphic_obstacles: list[BBoxPt] = field(default_factory=list)
+    border_segments: list[BBoxPt] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> PageInfo:
@@ -162,6 +176,12 @@ class PageInfo:
             protected_mockup_zones=[
                 BBoxPt.from_dict(z) for z in data.get("protected_mockup_zones", [])
             ],
+            graphic_obstacles=[
+                BBoxPt.from_dict(z) for z in data.get("graphic_obstacles", [])
+            ],
+            border_segments=[
+                BBoxPt.from_dict(z) for z in data.get("border_segments", [])
+            ],
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -173,6 +193,8 @@ class PageInfo:
             "page_kind": self.page_kind,
             "is_spread": self.is_spread,
             "protected_mockup_zones": [z.to_dict() for z in self.protected_mockup_zones],
+            "graphic_obstacles": [z.to_dict() for z in self.graphic_obstacles],
+            "border_segments": [z.to_dict() for z in self.border_segments],
         }
 
 
