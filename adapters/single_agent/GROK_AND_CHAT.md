@@ -69,16 +69,23 @@ Nhờ vậy, dù hết hạn mức giữa chừng ở trang 80/150, người dù
 2. Đọc danh sách `critical_rule_ids` (hoặc toàn bộ câu nếu `<= 30` trang) và tự kiểm tra chéo với câu gốc ở chế độ *Người Kiểm Luật Khắt Khe*: chú ý các từ khóa điều kiện (`if / when / may / must / up to / at least / instead / except / per`), công thức điểm và số lượng thành phần.
 3. Nếu có bất kỳ cảnh báo nào, sửa file `batch_XXX.vi.tsv` tương ứng rồi chạy lại `merge-batch` và `verify-text` cho đến khi sạch 100% lỗi.
 
-### Bước 5: Dàn Trang, Chỉ Soi Trang Ngoại Lệ & Xuất PDF (`render` -> `export`)
-1. Chạy dàn trang tự động:
+### Bước 5: Dàn Trang, Cổng QA Bố Cục (`verify-layout`) & Xuất PDF (`render` -> `verify-layout` -> `export`)
+1. Chạy dàn trang tự động rồi chạy ngay cổng kiểm định bố cục `0-Token`:
 ```bash
 ~/.vietsub-kit/bin/vietsub render --workspace "<workspace_dir>"
+~/.vietsub-kit/bin/vietsub verify-layout --workspace "<workspace_dir>"
 ```
-2. Kiểm tra danh sách `flagged_visual_pages` trong kết quả trả về:
-   - Nếu `flagged_visual_pages` rỗng (`[]`) -> Chuyển thẳng sang bước `export` (tiết kiệm 100% Token thị giác!).
-   - Nếu có trang bị đánh dấu (hộp chữ chật/tràn) -> Chỉ mở xem file `<workspace_dir>/comparisons/flagged_page_XXX.webp` (nếu model hỗ trợ Vision) hoặc đọc báo cáo hộp tràn từ CLI, điều chỉnh `<workspace_dir>/layout_overrides.json` (`font_scale`, `dx_pt`, `dy_pt`, `width_pt`) hoặc cô đọng câu chữ Tiếng Việt, rồi chạy lại `vietsub render --workspace "<workspace_dir>" --pages <N>`.
-3. Xuất bản PDF hoàn chỉnh:
+2. Đọc `<workspace_dir>/06_Visual_QA_Report.json` và xác nhận đạt **0 lỗi `ERROR`** trên đủ 5 tiêu chí bắt buộc:
+   - **`TEXT_ON_GRAPHIC_COLLISION`**: Không đè chữ Tiếng Việt lên hình ảnh, biểu tượng, mũi tên hay ký tự nền (kiểm tra kép Hình học + Mật độ đồ họa trên `cleaned_base.pdf`).
+   - **`TOC_STRUCTURE_BROKEN`**: Mục lục / Index / Dot-leader giữ đúng 1 mục = 1 dòng, không rớt dòng vỡ cột, dấu chấm dẫn gọn và cột số trang căn thẳng hàng.
+   - **`OCCLUDED_TEXT_LEAK`**: Không để lộ chữ ẩn từ Master Page (header/footer bị che trắng trên trang bìa gốc).
+   - **`BORDER_OR_MARGIN_BREACH`**: Không tràn chữ xuyên qua đường kẻ ô bảng, khung callout hoặc sát mép trang.
+   - **`TEXT_BLOCK_COLLISION`**: Không đè chữ hoặc dấu thanh Tiếng Việt (`Á`, `Ậ`, `Ệ`...) lên dòng/khối kế cận.
+3. **Tự Soi Trực Quan Trước Bàn Giao**:
+   - Mở xem trực tiếp ảnh `<workspace_dir>/comparisons/flagged_page_XXX.webp` của mọi trang trong `flagged_visual_pages` (nếu model hỗ trợ Vision; nếu không có Vision thì đọc kỹ chi tiết báo cáo lỗi trong `06_Visual_QA_Report.json`), đồng thời soi **Trang Mục lục / Bìa** (nếu tài liệu có Mục lục / Index) và **ít nhất 1–2 trang nhiều hộp chữ bọc quanh hình/icon** để xác nhận 100% không lệch mục lục, không chữ đè hình/ký tự (vẫn không mở tràn lan các trang sạch khác để tiết kiệm Quota).
+   - **CẤM bàn giao (`export`)** khi `verify-layout` còn lỗi `ERROR` hoặc ảnh soi trực quan còn chữ đè hình/mục lục vỡ! Nếu phát hiện lỗi: cô đọng bản dịch hoặc chỉnh `<workspace_dir>/layout_overrides.json` (`font_scale`, `dx_pt`, `dy_pt`, `width_pt`) -> chạy lại `~/.vietsub-kit/bin/vietsub render --workspace "<workspace_dir>" --pages <N>` -> chạy lại `~/.vietsub-kit/bin/vietsub verify-layout --workspace "<workspace_dir>"` cho đến khi sạch `0 ERROR`.
+4. Khi đã sạch `0 ERROR` và pass kiểm tra trực quan, xuất bản PDF hoàn chỉnh:
 ```bash
 ~/.vietsub-kit/bin/vietsub export --workspace "<workspace_dir>"
 ```
-4. Gửi đường dẫn file **`<Tên game>_VietSub_<Loại tài liệu>.pdf`** cho người dùng và hướng dẫn thêm lệnh `/vietsub studio` nếu họ muốn tự tinh chỉnh hậu kỳ không tốn Token!
+5. Gửi đường dẫn file **`<Tên game>_VietSub_<Loại tài liệu>.pdf`** cho người dùng và hướng dẫn thêm lệnh `/vietsub studio` nếu họ muốn tự tinh chỉnh hậu kỳ không tốn Token!

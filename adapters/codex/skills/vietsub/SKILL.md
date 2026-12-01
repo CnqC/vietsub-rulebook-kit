@@ -62,12 +62,20 @@ description: Dịch sách luật Board Game (Rulebook, Appendix, Scenario Book, 
 ```
 - Kiểm tra độc lập ngữ nghĩa của các câu `critical_rule_ids` (hoặc toàn bộ câu nếu `<= 30` trang) để đảm bảo chính xác tuyệt đối về luật chơi. Sửa và chạy lại `merge-batch` + `verify-text` nếu có cảnh báo.
 
-### Bước 5: Dàn Trang, Soi Ngoại Lệ WebP & Xuất PDF (`render` -> `export`)
+### Bước 5: Dàn Trang, Cổng QA Bố Cục (`verify-layout` + `Maker != Checker`) & Xuất PDF (`render` -> `verify-layout` -> `export`)
 ```bash
 ~/.vietsub-kit/bin/vietsub render --workspace "<workspace_dir>"
+~/.vietsub-kit/bin/vietsub verify-layout --workspace "<workspace_dir>"
 ```
-- **Chỉ kiểm tra hình ảnh các trang có trong `flagged_visual_pages`** (`<workspace_dir>/comparisons/flagged_page_XXX.webp`). Tinh chỉnh `layout_overrides.json` nếu có hộp chữ bị tràn rồi render lại trang đó.
-- Xuất file PDF cuối cùng (có sẵn khiên `Sandbox Safe-Save` ra `./VietSub_Output/` nếu thư mục ngoài bị khóa quyền ghi):
+- **Cổng QA Bố Cục 0-Token**: Đọc `<workspace_dir>/06_Visual_QA_Report.json`, bắt buộc đạt **0 lỗi `ERROR`** trên đủ 5 tiêu chí:
+  1. **`TEXT_ON_GRAPHIC_COLLISION`**: Không đè chữ Tiếng Việt lên hình ảnh, biểu tượng, mũi tên hay ký tự nền (kiểm tra kép Hình học + Mật độ đồ họa trên `cleaned_base.pdf`).
+  2. **`TOC_STRUCTURE_BROKEN`**: Mục lục / Index / Dot-leader giữ đúng 1 mục = 1 dòng, không rớt dòng vỡ cột, dấu chấm dẫn gọn và cột số trang căn thẳng hàng.
+  3. **`OCCLUDED_TEXT_LEAK`**: Không để lộ chữ ẩn từ Master Page (header/footer bị che trắng trên trang bìa gốc).
+  4. **`BORDER_OR_MARGIN_BREACH`**: Không tràn chữ xuyên đường kẻ ô bảng, khung callout hoặc sát mép trang.
+  5. **`TEXT_BLOCK_COLLISION`**: Không đè chữ hoặc dấu thanh Tiếng Việt (`Á`, `Ậ`, `Ệ`...) lên dòng/khối kế cận.
+- **QA Sub-agent Độc Lập (`Maker != Checker`)**: Cử 1 **QA Sub-agent độc lập** (chỉ kiểm định, không tự sửa code/bản dịch gốc) đối chiếu `verify-text` + `verify-layout` và **bắt buộc mở soi trực tiếp bằng mắt** ảnh của: mọi trang trong `flagged_visual_pages` (`<workspace_dir>/comparisons/flagged_page_XXX.webp`), **Trang Mục lục / Bìa** (nếu tài liệu có Mục lục / Index) và **ít nhất 1–2 trang nhiều hộp chữ bọc quanh hình/icon** để xác nhận 100% không lệch mục lục, không chữ đè hình/ký tự (không đọc các trang sạch khác để tiết kiệm Quota).
+- **CẤM bàn giao (`export`)** khi `verify-layout` còn `ERROR` hoặc ảnh soi trực quan còn chữ đè hình/mục lục vỡ! Nếu có lỗi: chỉnh bản dịch / `layout_overrides.json` -> chạy lại `~/.vietsub-kit/bin/vietsub render --workspace "<workspace_dir>" --pages <N>` -> chạy lại `~/.vietsub-kit/bin/vietsub verify-layout --workspace "<workspace_dir>"` đến khi sạch `0 ERROR`.
+- Chỉ khi sạch `0 ERROR` và pass kiểm tra trực quan mới xuất file PDF cuối cùng (có sẵn khiên `Sandbox Safe-Save` ra `./VietSub_Output/` nếu thư mục ngoài bị khóa quyền ghi):
 ```bash
 ~/.vietsub-kit/bin/vietsub export --workspace "<workspace_dir>"
 ```

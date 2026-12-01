@@ -65,9 +65,17 @@ Bạn đang làm việc với **`VietSub-Rulebook-Kit`** — Bộ kỹ năng & L
 2. Thực hiện **Kiểm định Ngữ nghĩa Luật độc lập** trên danh sách `critical_rule_ids` (các câu chứa điều kiện *nếu / khi / có thể / bắt buộc / thay vì / tối đa / ngoại trừ*, công thức tính điểm, số lượng thiết lập — hoặc toàn bộ câu nếu tài liệu `<= 30` trang).
 3. Nếu phát hiện lệch nghĩa hoặc lỗi `verify-text`, sửa ngay dòng tương ứng trong `batch_XXX.vi.tsv`, chạy lại `vietsub merge-batch` và `vietsub verify-text` tới khi đạt **0 lỗi**.
 
-### Bước 5 — Dàn Trang Tiếng Việt, Soi Ngoại Lệ WebP & Xuất PDF An Toàn (`render` $\rightarrow$ `export`)
+### Bước 5 — Dàn Trang, Cổng QA Bố Cục (`verify-layout` + `Maker != Checker`) & Xuất PDF (`render` $\rightarrow$ `verify-layout` $\rightarrow$ `export`)
 1. Chạy `vietsub render --workspace "<workspace_dir>"` (tự động xóa chữ gốc bảo vệ vùng ảnh thẻ mẫu `Component Mockup Zone`, dàn chữ Tiếng Việt kèm `[ICON_XX]` trôi theo dòng, vẽ viền nổi `stroke halo` và xoay góc `rotation`).
-2. **Chỉ mở xem ảnh đối chiếu của các trang bị cắm cờ ngoại lệ (`flagged_visual_pages`)** tại `<workspace_dir>/comparisons/flagged_page_XXX.webp` (tuyệt đối không mở xem ảnh các trang đã xanh sạch để tiết kiệm 90% Quota!).
-   - Nếu có hộp chữ hơi chật hoặc lẹm mép: chỉnh nhẹ `<workspace_dir>/layout_overrides.json` (`font_scale`, `dx_pt`, `dy_pt`, `width_pt`) hoặc rút gọn câu dịch rồi chạy lại `vietsub render --workspace "<workspace_dir>" --pages <trang>`.
-3. Chạy `vietsub export --workspace "<workspace_dir>"` để đóng gói file PDF hoàn chỉnh **`<Tên game>_VietSub_<Loại tài liệu>.pdf`** (có chống ghi đè `_v2` và khiên `Sandbox Safe-Save` tự động lưu vào `./VietSub_Output/` nếu ổ đĩa đích bị khóa quyền).
-4. Báo kết quả hoàn tất kèm đường dẫn file PDF rõ ràng và nhắc người dùng: nếu muốn tự chỉnh lại 1 vài từ theo sở thích mà không tốn thêm Token, chỉ cần gõ `/vietsub replace "cũ" "mới"` hoặc `/vietsub studio`!
+2. **Cổng QA Bố Cục 0-Token (`verify-layout`)**: Chạy ngay `vietsub verify-layout --workspace "<workspace_dir>"` và đọc `<workspace_dir>/06_Visual_QA_Report.json`. Bắt buộc đạt **0 lỗi `ERROR`** trên đủ 5 tiêu chí:
+   - **`TEXT_ON_GRAPHIC_COLLISION`**: Không đè chữ Tiếng Việt lên hình ảnh, biểu tượng, mũi tên hay ký tự nền (kiểm tra kép Hình học + Mật độ đồ họa trên `cleaned_base.pdf`).
+   - **`TOC_STRUCTURE_BROKEN`**: Mục lục / Index / Dot-leader giữ đúng 1 mục = 1 dòng, không rớt dòng vỡ cột, dấu chấm dẫn gọn và cột số trang căn thẳng hàng.
+   - **`OCCLUDED_TEXT_LEAK`**: Không để lộ chữ ẩn từ Master Page (header/footer bị che trắng trên trang bìa gốc).
+   - **`BORDER_OR_MARGIN_BREACH`**: Không tràn chữ xuyên qua đường kẻ ô bảng, khung callout hoặc sát mép trang.
+   - **`TEXT_BLOCK_COLLISION`**: Không đè chữ hoặc dấu thanh Tiếng Việt (`Á`, `Ậ`, `Ệ`...) lên dòng/khối kế cận.
+3. **QA Độc Lập Trước Bàn Giao (`Maker != Checker`)**:
+   - **Agent Hỗ Trợ Subagent** (*Antigravity, Claude Code, Codex*): Cử 1 **QA Sub-agent độc lập** (chỉ kiểm định, không tự sửa code/bản dịch gốc) đối chiếu `verify-text` + `verify-layout` và **bắt buộc mở xem trực tiếp bằng mắt (`read_file`)** ảnh của: mọi trang trong `flagged_visual_pages` (`comparisons/flagged_page_XXX.webp`), **Trang Mục lục / Bìa** (nếu tài liệu có Mục lục / Index) và **ít nhất 1–2 trang nhiều hộp chữ bọc quanh hình/icon** để xác nhận 100% không lệch mục lục, không chữ đè hình/ký tự (vẫn không mở tràn lan các trang xanh sạch khác để tiết kiệm Quota).
+   - **Agent Đơn Luồng** (*Cursor, Windsurf, Grok...*): Tự chạy `verify-layout` và mở soi trực tiếp ảnh `flagged_page_XXX.webp` + trang Mục lục/bọc hình trước khi xuất file.
+   - **CẤM bàn giao (`export`)** khi `verify-layout` còn lỗi `ERROR` hoặc ảnh soi trực quan còn chữ đè hình/mục lục vỡ! Nếu phát hiện lỗi: chỉnh bản dịch hoặc `<workspace_dir>/layout_overrides.json` (`font_scale`, `dx_pt`, `dy_pt`, `width_pt`) -> chạy lại `vietsub render --workspace "<workspace_dir>" --pages <N>` -> chạy lại `vietsub verify-layout --workspace "<workspace_dir>"` đến khi sạch `0 ERROR`.
+4. Khi đã đạt `0 ERROR` và pass kiểm tra trực quan, chạy `vietsub export --workspace "<workspace_dir>"` để đóng gói file PDF hoàn chỉnh **`<Tên game>_VietSub_<Loại tài liệu>.pdf`** (có chống ghi đè `_v2` và khiên `Sandbox Safe-Save` tự động lưu vào `./VietSub_Output/` nếu ổ đĩa đích bị khóa quyền).
+5. Báo kết quả hoàn tất kèm đường dẫn file PDF rõ ràng và nhắc người dùng: nếu muốn tự chỉnh lại 1 vài từ theo sở thích mà không tốn thêm Token, chỉ cần gõ `/vietsub replace "cũ" "mới"` hoặc `/vietsub studio`!

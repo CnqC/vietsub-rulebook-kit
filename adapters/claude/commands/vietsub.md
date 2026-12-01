@@ -42,7 +42,14 @@ Hãy thực thi quy trình **VietSub-Rulebook-Kit** bằng tiếng Việt thân 
 4. **Kiểm định Kép (`verify-text` + Rà soát Ngữ nghĩa Luật)**:
    - Chạy `~/.vietsub-kit/bin/vietsub verify-text --workspace "<workspace_dir>"`.
    - Kiểm tra độc lập các câu điều kiện/tính điểm quan trọng (`critical_rule_ids` hoặc toàn bộ câu nếu `<= 30` trang). Sửa sạch mọi sai sót và chạy lại `merge-batch` + `verify-text`.
-5. **Dàn trang, Soi Ngoại Lệ & Xuất PDF (`render` -> `export`)**:
-   - Chạy `~/.vietsub-kit/bin/vietsub render --workspace "<workspace_dir>"`.
-   - **Chỉ đọc ảnh các trang có trong `flagged_visual_pages`** (`comparisons/flagged_page_XXX.webp`). Nếu bị tràn/chật chữ, tinh chỉnh `layout_overrides.json` và chạy lại `render --pages <N>`.
-   - Chạy `~/.vietsub-kit/bin/vietsub export --workspace "<workspace_dir>"` và trao file **`<Tên game>_VietSub_<Loại tài liệu>.pdf`** hoàn chỉnh cho người dùng!
+5. **Dàn trang, Cổng QA Bố Cục (`verify-layout` + `Maker != Checker`) & Xuất PDF (`render` -> `verify-layout` -> `export`)**:
+   - Chạy `~/.vietsub-kit/bin/vietsub render --workspace "<workspace_dir>"`, sau đó chạy ngay `~/.vietsub-kit/bin/vietsub verify-layout --workspace "<workspace_dir>"` và đọc `<workspace_dir>/06_Visual_QA_Report.json`.
+   - Cổng kiểm định `0-Token` bắt buộc đạt **0 lỗi `ERROR`** trên đủ 5 tiêu chí:
+     - `TEXT_ON_GRAPHIC_COLLISION` (không đè chữ lên hình ảnh, icon, mũi tên hay ký tự nền — kiểm tra kép Hình học + Mật độ đồ họa trên `cleaned_base.pdf`),
+     - `TOC_STRUCTURE_BROKEN` (Mục lục / Index / Dot-leader giữ đúng 1 mục = 1 dòng, không rớt dòng vỡ cột, dấu chấm dẫn gọn và cột số trang thẳng hàng),
+     - `OCCLUDED_TEXT_LEAK` (không lộ chữ ẩn Master Page trên trang bìa gốc),
+     - `BORDER_OR_MARGIN_BREACH` (không tràn chữ xuyên đường kẻ ô bảng, khung callout hoặc sát mép trang),
+     - `TEXT_BLOCK_COLLISION` (không đè chữ hoặc dấu thanh Tiếng Việt `Á`, `Ậ`, `Ệ`... lên dòng/khối kế cận).
+   - **QA Sub-agent độc lập (`Maker != Checker`)**: Cử 1 `Task` QA Sub-agent độc lập (không tự sửa code/bản dịch gốc) kiểm tra `verify-text` + `verify-layout` và **bắt buộc dùng `Read` soi trực tiếp bằng mắt** ảnh của: mọi trang trong `flagged_visual_pages` (`comparisons/flagged_page_XXX.webp`), **Trang Mục lục / Bìa** (nếu có) và **ít nhất 1–2 trang nhiều hộp chữ bọc quanh hình/icon** để xác nhận 100% không lệch mục lục, không chữ đè hình/ký tự (không mở các trang sạch khác để tiết kiệm Quota).
+   - **CẤM bàn giao (`export`)** khi `verify-layout` còn `ERROR` hoặc ảnh soi trực quan còn chữ đè hình/mục lục vỡ! Nếu có lỗi: chỉnh bản dịch / `layout_overrides.json` -> chạy lại `~/.vietsub-kit/bin/vietsub render --workspace "<workspace_dir>" --pages <N>` -> chạy lại `~/.vietsub-kit/bin/vietsub verify-layout --workspace "<workspace_dir>"` đến khi sạch `0 ERROR`.
+   - Khi đã sạch `0 ERROR` và pass kiểm tra trực quan, chạy `~/.vietsub-kit/bin/vietsub export --workspace "<workspace_dir>"` và trao file **`<Tên game>_VietSub_<Loại tài liệu>.pdf`** hoàn chỉnh cho người dùng!
