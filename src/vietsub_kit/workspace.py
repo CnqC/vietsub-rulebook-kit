@@ -31,6 +31,11 @@ def get_bundled_root() -> Path:
     if (pkg_root / "fonts").exists():
         return pkg_root
     home_root = get_kit_home()
+    if (home_root / "fonts").exists():
+        return home_root
+    default_home = Path.home() / ".vietsub-kit"
+    if (default_home / "fonts").exists():
+        return default_home
     return home_root
 
 

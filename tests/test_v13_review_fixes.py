@@ -352,3 +352,105 @@ def test_tall_leading_icon_indents_line2_and_corner_frame_ornament_filtered(
     assert len(lines) >= 2
     # Line 2 sits vertically inside the 22pt icon height (y ~ 83 < 72 + 22 = 94), so it MUST indent right of x = 45 + 22 = 67!
     assert lines[1]["x"] >= 68.0, f"Line 2 collided with bottom of tall leading icon: {lines}"
+
+
+def test_fullwidth_paragraph_over_gutter_stays_merged_and_banded_dropcap_not_double_indented(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("VIETSUB_KIT_HOME", str(tmp_path / "kit_home"))
+
+    # 1. Full-width 3-line paragraph above a 2-column body (like Gugong Page 4 P04_B006 + P04_B007)
+    pdf_path = tmp_path / "Fullwidth_Plus_TwoCol.pdf"
+    doc = fitz.open()
+    p = doc.new_page(width=595.0, height=400.0)
+    # Full-width intro straddling gutter ~297pt: line 1 cx > 297, line 2 cx < 297, line 3 short tail
+    p.insert_text(
+        (40.0, 50.0),
+        "At the end of the fourth Day, players receive additional victory points for the Great Wall, level three Decrees, and their collection",
+        fontsize=9.5,
+        fontname="helv",
+    )
+    p.insert_text(
+        (40.0, 62.0),
+        "of Jade. The player with the most Victory Points at the end of the game is declared the most influential Chinese Family and wins",
+        fontsize=9.5,
+        fontname="helv",
+    )
+    p.insert_text((40.0, 74.0), "the entire game immediately.", fontsize=9.5, fontname="helv")
+    # Two-column section below (creates gutter around x=285..305)
+    for idx in range(4):
+        p.insert_text((40.0, 120.0 + idx * 14.0), f"Left column rule line number {idx + 1} spans cleanly here.", fontsize=9.5, fontname="helv")
+        p.insert_text((310.0, 120.0 + idx * 14.0), f"Right column rule line number {idx + 1} spans cleanly here.", fontsize=9.5, fontname="helv")
+    doc.save(pdf_path)
+    doc.close()
+
+    ws_dir, _ = create_or_load_workspace(pdf_path, tmp_path / "out")
+    extract_pdf(pdf_path, ws_dir)
+    blocks = [
+        TextBlockRecord.from_dict(b)
+        for b in json.loads((ws_dir / "layout_boxes.json").read_text(encoding="utf-8"))["blocks"]
+    ]
+    intro_blocks = [b for b in blocks if "fourth Day" in b.source_text]
+    assert len(intro_blocks) == 1
+    assert "of Jade." in intro_blocks[0].source_text, f"Full-width paragraph split across gutter: {intro_blocks[0].source_text}"
+    assert "entire game immediately." in intro_blocks[0].source_text
+
+    # 2. Banded block (flow_bands[0].x = 62) with tall leading icon at orig_bbox_pt.x = 36 must NOT double-indent the icon!
+    pdf2 = tmp_path / "Banded_Dropcap.pdf"
+    doc2 = fitz.open()
+    p2 = doc2.new_page(width=420.0, height=300.0)
+    p2.insert_text((62.0, 90.0), "placeholder", fontsize=10.0, fontname="helv")
+    doc2.save(pdf2)
+    doc2.close()
+
+    ws2, _ = create_or_load_workspace(pdf2, tmp_path / "out2")
+    (ws2 / "assets").mkdir(parents=True, exist_ok=True)
+    Image.new("RGBA", (64, 64), (30, 100, 200, 255)).save(ws2 / "assets" / "icon_p01_01.png")
+
+    icon_ref = InlineIconRef(
+        token="[ICON_P01_01]",
+        asset_rel_path="assets/icon_p01_01.png",
+        width_pt=20.0,
+        height_pt=20.0,
+        orig_bbox_pt=BBoxPt(36.0, 72.0, 20.0, 20.0),
+    )
+    blk = TextBlockRecord(
+        block_id="P01_B001",
+        str_id="S0001",
+        page_number=1,
+        category="BODY",
+        source_text="[ICON_P01_01] Day Phase: Meng places 1 Servant on an existing Ship.",
+        bbox_pt=BBoxPt(36.0, 72.0, 220.0, 36.0),
+        font_size_pt=9.0,
+        line_pitch_pt=12.0,
+        inline_icons=[icon_ref],
+        flow_bands=[
+            BBoxPt(62.0, 72.0, 194.0, 12.0),
+            BBoxPt(62.0, 84.0, 194.0, 12.0),
+            BBoxPt(36.0, 96.0, 220.0, 12.0),
+        ],
+    )
+    (ws2 / "01_Page_Analysis.json").write_text(
+        json.dumps({"pages": [PageInfo(page_number=1, width_pt=420.0, height_pt=300.0).to_dict()]}, indent=2),
+        encoding="utf-8",
+    )
+    (ws2 / "layout_boxes.json").write_text(json.dumps({"blocks": [blk.to_dict()]}, indent=2), encoding="utf-8")
+    (ws2 / "translations_map.json").write_text(
+        json.dumps(
+            {"S0001": "[ICON_P01_01] Pha Ban Ngày: Meng đặt 1 Thuộc Hạ lên Thuyền hiện có nếu còn chỗ hoặc hạ thủy mới."},
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    cleaned2 = clean_pdf_pages(pdf2, ws2)
+    qa2 = render_localized_pages(cleaned2, ws2, _fonts_dir())
+    with fitz.open(ws2 / "localized_draft.pdf") as ldoc:
+        imgs = [info for info in ldoc[0].get_image_info(xrefs=True) if info.get("bbox")]
+        assert imgs, "Expected placed drop-cap icon"
+        icon_x0, icon_x1 = imgs[0]["bbox"][0], imgs[0]["bbox"][2]
+    lines2 = qa2["pages"][0]["blocks"][0]["rendered_line_rects"]
+    assert icon_x0 <= 38.0, f"Drop-cap icon was double-indented onto flow_bands[0]: x0={icon_x0}"
+    assert len(lines2) >= 2 and lines2[1]["x"] >= icon_x1 + 2.0, (
+        f"Line 2 overlapped icon right edge ({icon_x1}): {lines2}"
+    )

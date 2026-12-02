@@ -1114,6 +1114,11 @@ def _render_single_block(
         bounds_fn: Callable[[int, float], tuple[float, float]] | None = None
         if use_banded_bounds or tall_lead_ih > 0.0:
             border_right_cap = eff_x + (max_line_w / WRAP_WIDTH_SLACK)
+            lead_orig_x0 = (
+                lead_icon_ref.orig_bbox_pt.x + dx_pt
+                if (lead_icon_ref is not None and lead_icon_ref.orig_bbox_pt is not None)
+                else eff_x
+            )
 
             def _make_bounds_fn(
                 cur_eff_y: float,
@@ -1122,6 +1127,7 @@ def _render_single_block(
                 bound_lh: float,
                 lead_ih: float,
                 lead_dx: float,
+                lead_x0: float,
                 r_cap: float,
                 banded: bool,
             ) -> Callable[[int, float], tuple[float, float]]:
@@ -1139,10 +1145,15 @@ def _render_single_block(
                     else:
                         lx0 = cur_eff_x
                         lx1 = min(cur_eff_x + cur_eff_w, r_cap)
-                    if lead_ih > 0.0 and line_idx >= 1 and (line_idx * bound_lh) < (lead_ih - 0.5):
-                        indented_x0 = max(lx0, cur_eff_x + lead_dx)
-                        if lx1 - indented_x0 >= max(32.0, cur_fs * 3.0):
-                            lx0 = indented_x0
+                    if lead_ih > 0.0:
+                        if line_idx == 0 and lead_x0 < lx0 - 4.0:
+                            # Anchor tall leading icon at its real left edge instead of double-indenting into flow_bands[0]
+                            lx0 = max(cur_eff_x, lead_x0)
+                        elif line_idx >= 1 and (line_idx * bound_lh) < (lead_ih - 0.5):
+                            base_icon_x0 = min(cur_eff_x, lead_x0) if lead_x0 >= cur_eff_x - 2.0 else cur_eff_x
+                            indented_x0 = max(lx0, base_icon_x0 + lead_dx)
+                            if lx1 - indented_x0 >= max(32.0, cur_fs * 3.0):
+                                lx0 = indented_x0
                     return lx0, lx1
                 return _fn
 
@@ -1153,6 +1164,7 @@ def _render_single_block(
                 cur_lh,
                 tall_lead_ih,
                 tall_lead_indent_dx,
+                lead_orig_x0,
                 border_right_cap,
                 use_banded_bounds,
             )

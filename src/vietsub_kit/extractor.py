@@ -1351,14 +1351,23 @@ def _extract_page_logical_blocks(
     claimed_graphic_ids: set[int] = set()
     enriched_lines: list[dict[str, Any]] = []
 
+    def _col_for_bbox(bb: BBoxPt) -> int:
+        if not column_gutters:
+            return 0
+        for g0, g1 in column_gutters:
+            if bb.x < g0 - 8.0 and bb.x1 > g1 + 8.0:
+                return -1
+        return _column_index_for_x(bb.x + bb.width * 0.5, column_gutters)
+
     for ml in merged_lines:
-        ml_col = _column_index_for_x(ml["bbox"].x + ml["bbox"].width * 0.5, column_gutters) if column_gutters else 0
+        ml_col = _col_for_bbox(ml["bbox"])
         available_graphics = [
             g
             for idx_g, g in enumerate(all_small_graphics)
             if idx_g not in claimed_graphic_ids
             and (
                 not column_gutters
+                or ml_col == -1
                 or _column_index_for_x(g.x + g.width * 0.5, column_gutters) == ml_col
             )
         ]
@@ -1402,12 +1411,7 @@ def _extract_page_logical_blocks(
     enriched_lines = _assemble_toc_rows(enriched_lines)
     for el in enriched_lines:
         el.setdefault("text_bbox", el["bbox"])
-        el.setdefault(
-            "col_idx",
-            _column_index_for_x(el["text_bbox"].x + el["text_bbox"].width * 0.5, column_gutters)
-            if column_gutters
-            else 0,
-        )
+        el.setdefault("col_idx", _col_for_bbox(el["text_bbox"]))
 
     # Step 4: Group lines belonging to the same column/paragraph block (cohesive across PyMuPDF orig_block splits,
     # tall leading inline icon indents, centered short last lines, and graphic runaround bands)
@@ -1428,7 +1432,13 @@ def _extract_page_logical_blocks(
 
         if not starts_new_bullet and not is_toc_ln:
             for cand_grp in reversed(grouped_blocks):
-                if cand_grp["col_idx"] != ln["col_idx"]:
+                same_col = cand_grp["col_idx"] == ln["col_idx"]
+                short_tail_of_fullwidth = (
+                    cand_grp["col_idx"] == -1
+                    and ln["col_idx"] == 0
+                    and abs(ln_tb.x - cand_grp["text_bbox"].x) <= 10.0
+                )
+                if not same_col and not short_tail_of_fullwidth:
                     continue
                 prev_ln = cand_grp["lines"][-1]
                 prev_tb: BBoxPt = prev_ln["text_bbox"]
@@ -1436,7 +1446,9 @@ def _extract_page_logical_blocks(
                     continue
                 v_gap = ln_tb.y - prev_tb.y1
                 if v_gap > max(prev_ln["font_size_pt"] * 2.5, 36.0):
-                    break
+                    if same_col:
+                        break
+                    continue
 
                 same_style = (
                     abs(ln["font_size_pt"] - prev_ln["font_size_pt"]) <= 0.8
