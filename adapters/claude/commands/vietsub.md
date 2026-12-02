@@ -32,12 +32,12 @@ Hãy thực thi quy trình **VietSub-Rulebook-Kit** bằng tiếng Việt thân 
 1. **Khởi tạo (`init`)**:
    - Chạy `~/.vietsub-kit/bin/vietsub init --input <đường_dẫn_pdf> [--out-dir <thư_mục_đích>] [--preview 3]`.
    - Nếu `total_pages > 25` và người dùng chưa chọn chế độ (không có `--auto` hay `--preview`), hãy hỏi người dùng muốn **(1) Dịch thử 3 trang đầu (`--preview 3`)** hay **(2) Dịch toàn bộ cuốn sách**.
-2. **Từ điển & Duyệt 1 Lần (`lock-glossary`)**:
-   - Cập nhật `<workspace_dir>/03_Terminology_Glossary.json` với `"physical_card_lock": true`.
-   - **Luật bất biến**: Đặt `"policy": "KEEP_ORIGINAL"` cho mọi Tên riêng Lá Bài vật lý (VD: `White-backed Woodpecker`), Tên Ô Bản Đồ, Nhân Vật và cột tra cứu A–Z; đặt `"BILINGUAL_ANCHOR"` cho cụm kích hoạt in trên thẻ (VD: `KHI KÍCH HOẠT (WHEN ACTIVATED)`); đặt `"TRANSLATE_VI"` cho thuật ngữ chung.
-   - Trình bày tên file dự kiến **`<Tên game>_VietSub_<Loại tài liệu>.pdf`** + bảng thuật ngữ tóm tắt để người dùng xác nhận **`OK`** (bỏ qua nếu `--auto`), rồi chạy `~/.vietsub-kit/bin/vietsub lock-glossary --workspace "<workspace_dir>"`.
-3. **Dịch các lô TSV 2 cột (`batches/batch_XXX.tsv` -> `batches/batch_XXX.vi.tsv`)**:
-   - Định dạng nghiêm ngặt: `STR_ID<TAB>TARGET_VI` (giữ nguyên 100% token `[ICON_XX]`, con số toán học, và các tên riêng `KEEP_ORIGINAL`).
+2. **Hồ sơ Ngữ cảnh, Từ điển Hướng A & Duyệt 1 Lần (`lock-glossary`)**:
+   - Hoàn thiện `<workspace_dir>/02_Game_Context_Profile.json` (chủ đề, bối cảnh, mục tiêu, giọng văn) và cập nhật `<workspace_dir>/03_Terminology_Glossary.json` với `"physical_card_lock": true`.
+   - **Luật bất biến (Hướng A)**: Đặt `"KEEP_ORIGINAL"` cho mọi Tên riêng Lá Bài vật lý / Tên Ô Bản Đồ / Nhân Vật / cột tra cứu A–Z; đặt `"COMPONENT_LABEL"` cho vật phẩm có in chữ tiếng Anh trực tiếp trên mặt (VD: `Education (token)`); đặt `"BILINGUAL_ANCHOR"` cho cụm kích hoạt in trên thẻ (VD: `KHI KÍCH HOẠT (WHEN ACTIVATED)`); đặt `"CONTEXTUAL_VI"` *(hoặc `"TRANSLATE_VI"`)* cho biểu tượng không chữ và thuật ngữ cơ chế/cốt truyện Việt hóa giàu bản sắc.
+   - Trình bày tên file dự kiến **`<Tên game>_VietSub_<Loại tài liệu>.pdf`** + tóm tắt bối cảnh & bảng thuật ngữ để người dùng xác nhận **`OK`** (bỏ qua nếu `--auto`), rồi chạy `~/.vietsub-kit/bin/vietsub lock-glossary --workspace "<workspace_dir>"`.
+3. **Dịch các lô TSV có `section_path` (`batches/batch_XXX.tsv` -> `batches/batch_XXX.vi.tsv`)**:
+   - Đọc `02_Game_Context_Profile.json`, `03_Terminology_Glossary.json` và cột `section_path` trong `batch_XXX.tsv` để dịch có hồn đúng bối cảnh; xuất 2 cột `STR_ID<TAB>TARGET_VI` (giữ nguyên 100% token `[ICON_XX]`, con số toán học, `KEEP_ORIGINAL` và tên gốc trong `COMPONENT_LABEL`).
    - Cử các `Task` Subagents dịch song song nếu có nhiều lô, sau đó chạy `~/.vietsub-kit/bin/vietsub merge-batch --workspace "<workspace_dir>"`.
 4. **Kiểm định Kép (`verify-text` + Rà soát Ngữ nghĩa Luật)**:
    - Chạy `~/.vietsub-kit/bin/vietsub verify-text --workspace "<workspace_dir>"`.

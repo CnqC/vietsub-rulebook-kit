@@ -38,19 +38,20 @@ description: Dịch sách luật Board Game (Rulebook, Appendix, Scenario Book, 
 ```
 - Nếu `total_pages > 25` và chưa có lựa chọn từ người dùng (không truyền `--auto` / `--preview`), hỏi người dùng chọn **(1) Dịch thử 3 trang đầu (`--preview 3`)** hay **(2) Dịch toàn bộ**.
 
-### Bước 2: Chuẩn hóa Từ Điển & Duyệt 1 Lần (`lock-glossary`)
-- Cập nhật `<workspace_dir>/03_Terminology_Glossary.json` với `"physical_card_lock": true`:
+### Bước 2: Hồ Sơ Ngữ Cảnh, Từ Điển Hướng A & Duyệt 1 Lần (`lock-glossary`)
+- Hoàn thiện `<workspace_dir>/02_Game_Context_Profile.json` (chủ đề, bối cảnh, mục tiêu, giọng văn) và cập nhật `<workspace_dir>/03_Terminology_Glossary.json` với `"physical_card_lock": true`:
   - `"KEEP_ORIGINAL"`: Mọi Tên riêng Lá Bài vật lý (VD: `White-backed Woodpecker`), Tên Ô Bản Đồ, Nhân Vật, cột tra cứu A–Z. Tuyệt đối không dịch tên thẻ bài vật lý sang tiếng Việt in hoa!
+  - `"COMPONENT_LABEL"` *(Hướng A)*: Token/thẻ có in chữ tiếng Anh trên mặt vật phẩm (VD: `Education (token)`).
   - `"BILINGUAL_ANCHOR"`: Các từ khóa kích hoạt in trên thẻ (VD: `KHI KÍCH HOẠT (WHEN ACTIVATED)`).
-  - `"TRANSLATE_VI"`: Thuật ngữ cơ chế và thành phần chung.
-- Hiển thị tên file dự kiến **`<Tên game>_VietSub_<Loại tài liệu>.pdf`** + bảng tóm tắt thuật ngữ, chờ người dùng xác nhận **`OK`** (bỏ qua nếu `--auto`), rồi chạy:
+  - `"CONTEXTUAL_VI"` *(tương thích `"TRANSLATE_VI"`)*: Biểu tượng không chữ và thuật ngữ cơ chế/cốt truyện Việt hóa có hồn theo bối cảnh game.
+- Hiển thị tên file dự kiến **`<Tên game>_VietSub_<Loại tài liệu>.pdf`** + tóm tắt bối cảnh & bảng thuật ngữ, chờ người dùng xác nhận **`OK`** (bỏ qua nếu `--auto`), rồi chạy:
 ```bash
 ~/.vietsub-kit/bin/vietsub lock-glossary --workspace "<workspace_dir>"
 ```
 
-### Bước 3: Dịch Lô TSV 2 Cột (`batches/batch_XXX.vi.tsv`)
-- Đọc `<workspace_dir>/batches/batch_XXX.tsv` và xuất `<workspace_dir>/batches/batch_XXX.vi.tsv` theo đúng định dạng `STR_ID\tTARGET_VI`.
-- Bảo toàn tuyệt đối mọi token `[ICON_XX]`, con số toán học và từ khóa `KEEP_ORIGINAL`.
+### Bước 3: Dịch Lô TSV Có `section_path` (`batches/batch_XXX.vi.tsv`)
+- Đọc `<workspace_dir>/batches/batch_XXX.tsv` (4 cột có `section_path`) cùng `02_Game_Context_Profile.json` + `03_Terminology_Glossary.json` và xuất `<workspace_dir>/batches/batch_XXX.vi.tsv` theo đúng định dạng `STR_ID\tTARGET_VI`.
+- Bảo toàn tuyệt đối mọi token `[ICON_XX]`, con số toán học, `KEEP_ORIGINAL` và tên gốc trong `COMPONENT_LABEL`.
 - Phân phối song song cho các Subagent nếu môi trường bật multi-agent, hoặc dịch tuần tự từng lô kèm lệnh lưu checkpoint:
 ```bash
 ~/.vietsub-kit/bin/vietsub merge-batch --workspace "<workspace_dir>"

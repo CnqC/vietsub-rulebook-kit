@@ -41,21 +41,22 @@ Bạn đang làm việc với **`VietSub-Rulebook-Kit`** — Bộ kỹ năng & L
   1. **Dịch thử 3 trang đầu (`--preview 3`)**: Xuất nhanh file `..._Preview_3Trang.pdf` trong ~1–2 phút để kiểm tra ưng ý bố cục & thuật ngữ trước, sau đó gõ `/vietsub resume` dịch tiếp phần còn lại.
   2. **Dịch toàn bộ cuốn sách ngay**.
 
-### Bước 2 — Thiết lập Từ Điển Chuẩn & Cổng Xác Nhận 1 Lần Duy Nhất (`lock-glossary`)
-- Đọc mẫu văn bản đầu trang và kiểm tra `<workspace_dir>/03_Terminology_Glossary.json` (tự động kế thừa từ `~/.vietsub-kit/user_glossaries/` hoặc `glossaries/` nếu trùng dòng game).
-- Bổ sung/chuẩn hóa các thuật ngữ chính của trò chơi với `physical_card_lock: true` và **3 chính sách nghiêm ngặt**:
+### Bước 2 — Hồ Sơ Ngữ Cảnh Trò Chơi, Từ Điển Hướng A & Cổng Xác Nhận 1 Lần (`lock-glossary`)
+- Đọc `<workspace_dir>/02_Game_Context_Profile.json` (do `init` khởi tạo sẵn cùng `section_outline` và đoạn mở đầu) và hoàn thiện ngắn gọn: chủ đề & bối cảnh (`theme_and_setting`), vai trò & mục tiêu người chơi (`player_role_and_goal`), giọng văn (`tone_style`), và phân loại vật phẩm in chữ so với biểu tượng không chữ.
+- Kiểm tra `<workspace_dir>/03_Terminology_Glossary.json` (tự động kế thừa từ `~/.vietsub-kit/user_glossaries/` hoặc `glossaries/` nếu trùng dòng game), đảm bảo `physical_card_lock: true` và **4 chính sách Hướng A nghiêm ngặt**:
   - `KEEP_ORIGINAL`: **Bắt buộc** áp dụng cho Tên riêng Lá Bài vật lý (VD: `White-backed Woodpecker`), Tên Ô Bản Đồ in cứng, Tên Nhân Vật, Tác giả/NXB và Cột tra cứu A–Z ở Phụ lục. **Cấm dịch tên thẻ bài vật lý sang tiếng Việt in hoa!**
+  - `COMPONENT_LABEL` *(Hướng A)*: Vật phẩm / token / thẻ **có in chữ tiếng Anh trực tiếp trên mặt vật phẩm** (VD: `Education`, `Food`) $\rightarrow$ quy chuẩn dạng `Education (token)` để người chơi cầm bản vật lý tra cứu tức thì (có thể giải thích ý nghĩa bối cảnh 1 lần ở mục Thành phần).
   - `BILINGUAL_ANCHOR`: Cụm từ khóa kích hoạt in trên thẻ/bảng cần đối chiếu song ngữ (VD: `KHI KÍCH HOẠT (WHEN ACTIVATED)`).
-  - `TRANSLATE_VI`: Thuật ngữ cơ chế, thành phần chung, tiêu đề mục.
+  - `CONTEXTUAL_VI` *(tương thích ngược `TRANSLATE_VI`)*: Vật phẩm chỉ có biểu tượng hình vẽ không in chữ và thuật ngữ cơ chế/cốt truyện $\rightarrow$ Việt hóa giàu bản sắc, có hồn đúng bối cảnh trong `02_Game_Context_Profile.json` (VD: *sách / tri thức*, *Thuộc Hạ*, *Sắc Chỉ*) thay vì dịch sát word-by-word khô cứng.
 - **Dừng lại đúng 1 lần** trình bày gọn gàng cho người dùng:
   - Tên file đầu ra dự kiến: **`<Tên game>_VietSub_<Loại tài liệu>.pdf`** + Thư mục lưu.
-  - Bảng tóm tắt 8–15 thuật ngữ quan trọng nhất + quy tắc giữ nguyên tên thẻ bài gốc.
+  - Tóm tắt bối cảnh trò chơi + bảng 8–15 thuật ngữ/vật phẩm chính theo Hướng A.
   - Khi người dùng gõ **`OK`** *(bỏ qua bước chờ nếu có cờ `--auto` hoặc `/vietsub demo`)* -> chạy `vietsub lock-glossary --workspace "<workspace_dir>"`.
 
-### Bước 3 — Dịch Lô TSV Rút Gọn 2 Cột (`batches/batch_XXX.tsv` $\rightarrow$ `batch_XXX.vi.tsv`)
-- Đọc từng file `<workspace_dir>/batches/batch_XXX.tsv` và ghi bản dịch ra `<workspace_dir>/batches/batch_XXX.vi.tsv` theo đúng định dạng **2 cột phân tách bằng Tab (`STR_ID\tTARGET_VI`)**:
-  - **Bảo toàn 100%**: Mọi mã biểu tượng giữa câu (`[ICON_01]`, `[ICON_02]`...), con số toán học, ký hiệu xúc xắc và các cụm `KEEP_ORIGINAL`.
-  - Văn phong luật Board Game Tiếng Việt rõ ràng, súc tích, chuẩn xác câu điều kiện, tương đương hoặc gọn hơn độ dài câu gốc để vừa khít khung thiết kế.
+### Bước 3 — Dịch Lô TSV Có Ngữ Cảnh Mục (`batches/batch_XXX.tsv` $\rightarrow$ `batch_XXX.vi.tsv`)
+- Đọc từng file `<workspace_dir>/batches/batch_XXX.tsv` (gồm 4 cột `str_id`, `category`, `section_path`, `source_text`) kết hợp `<workspace_dir>/02_Game_Context_Profile.json` + `<workspace_dir>/03_Terminology_Glossary.json`, và ghi bản dịch ra `<workspace_dir>/batches/batch_XXX.vi.tsv` theo đúng định dạng **2 cột phân tách bằng Tab (`STR_ID\tTARGET_VI`)**:
+  - **Bảo toàn 100%**: Mọi mã biểu tượng giữa câu (`[ICON_01]`, `[ICON_02]`...), con số toán học, ký hiệu xúc xắc, từ khóa `KEEP_ORIGINAL` và tên gốc trong `COMPONENT_LABEL` (`Education (token)`).
+  - Dựa vào `SECTION_PATH` + `02_Game_Context_Profile.json` để giữ văn phong giàu bản sắc bối cảnh game, rõ ràng, súc tích, chuẩn xác câu điều kiện, tương đương hoặc gọn hơn độ dài câu gốc để vừa khít khung thiết kế (hệ thống dàn trang `v1.3` tự động đồng bộ duy nhất 1 họ font `Be Vietnam Pro` đủ 4 kiểu *Regular/Bold/Italic/BoldItalic* cùng cỡ quang học và khoảng cách dòng gốc).
 - **Chiến lược điều phối tự thích ứng theo Agent**:
   - **Agent Hỗ Trợ Subagent** (*Claude Code, Antigravity, OpenAI Codex*): Chia các file `batch_XXX.tsv` cho các Subagent chạy song song (mỗi Subagent phụ trách các file `.vi.tsv` riêng biệt, không đụng nhau), sau đó gọi `vietsub merge-batch --workspace "<workspace_dir>"` để lưu checkpoint.
   - **Agent Đơn Luồng** (*Cursor, Windsurf, Cline, Roo Code, Grok CLI*): Dịch tuần tự từng `batch_XXX.tsv` và gọi ngay `vietsub merge-batch --workspace "<workspace_dir>"` sau mỗi lô để lưu checkpoint an toàn vào `progress.json` (xem thêm `adapters/single_agent/GROK_AND_CHAT.md`).

@@ -39,22 +39,23 @@ Trước khi bắt đầu, kiểm tra file thực thi theo thứ tự:
   - **(1) Dịch thử 3 trang đầu (`--preview 3`)**: Xuất nhanh bản mẫu `_Preview_3Trang.pdf` trong 1–2 phút để kiểm tra trước.
   - **(2) Dịch toàn bộ cuốn sách**.
 
-### Bước 2: Xây Dựng Từ Điển & Cổng Xác Nhận 1 Lần (`lock-glossary`)
-- Mở `<workspace_dir>/03_Terminology_Glossary.json`, đảm bảo `"physical_card_lock": true` và mỗi mục chỉ dùng `"policy"` thuộc `{"KEEP_ORIGINAL", "BILINGUAL_ANCHOR", "TRANSLATE_VI"}`:
+### Bước 2: Hồ Sơ Ngữ Cảnh Trò Chơi, Từ Điển Hướng A & Cổng Xác Nhận 1 Lần (`lock-glossary`)
+- Hoàn thiện `<workspace_dir>/02_Game_Context_Profile.json` (chủ đề, bối cảnh, mục tiêu, giọng văn) và mở `<workspace_dir>/03_Terminology_Glossary.json`, đảm bảo `"physical_card_lock": true` và mỗi mục dùng `"policy"` thuộc `{"KEEP_ORIGINAL", "COMPONENT_LABEL", "BILINGUAL_ANCHOR", "CONTEXTUAL_VI", "TRANSLATE_VI"}`:
   - **`KEEP_ORIGINAL`**: Giữ nguyên tiếng gốc cho mọi Tên riêng Lá Bài vật lý (VD: `White-backed Woodpecker`), Tên Ô Bản Đồ, Nhân Vật, cột tra cứu A–Z.
+  - **`COMPONENT_LABEL`** *(Hướng A)*: Vật phẩm/token có in chữ tiếng Anh trực tiếp trên mặt (VD: `Education (token)`).
   - **`BILINGUAL_ANCHOR`**: Từ khóa kích hoạt in trên thẻ (VD: `KHI KÍCH HOẠT (WHEN ACTIVATED)`).
-  - **`TRANSLATE_VI`**: Thuật ngữ cơ chế và thành phần chung.
-- Hiển thị tên file đầu ra dự kiến **`<Tên game>_VietSub_<Loại tài liệu>.pdf`** và bảng thuật ngữ tóm tắt để người dùng xác nhận **`OK`** (bỏ qua nếu `--auto`), rồi khóa từ điển:
+  - **`CONTEXTUAL_VI`** *(tương thích `TRANSLATE_VI`)*: Biểu tượng không chữ & thuật ngữ cơ chế/cốt truyện Việt hóa giàu bản sắc đúng bối cảnh.
+- Hiển thị tên file đầu ra dự kiến **`<Tên game>_VietSub_<Loại tài liệu>.pdf`**, tóm tắt bối cảnh và bảng thuật ngữ để người dùng xác nhận **`OK`** (bỏ qua nếu `--auto`), rồi khóa từ điển:
 ```bash
 ~/.vietsub-kit/bin/vietsub lock-glossary --workspace "<workspace_dir>"
 ```
 
-### Bước 3: Vòng Lặp Dịch Từng Lô & Lưu Checkpoint Tức Thì (`Batch-by-Batch Loop`)
+### Bước 3: Vòng Lặp Dịch Từng Lô Có `section_path` & Lưu Checkpoint Tức Thì (`Batch-by-Batch Loop`)
 Vì Agent chạy đơn luồng, **không đọc hết tất cả các file batch cùng một lúc** nếu sách dày! Hãy xử lý cuốn chiếu từng lô một:
-1. Đọc 1 file `<workspace_dir>/batches/batch_XXX.tsv`.
-2. Dịch chuẩn xác sang `<workspace_dir>/batches/batch_XXX.vi.tsv` theo đúng định dạng 2 cột phân tách bằng Tab:
+1. Đọc 1 file `<workspace_dir>/batches/batch_XXX.tsv` (gồm 4 cột có `section_path`) kết hợp `02_Game_Context_Profile.json` + `03_Terminology_Glossary.json`.
+2. Dịch chuẩn xác, giàu bối cảnh sang `<workspace_dir>/batches/batch_XXX.vi.tsv` theo đúng định dạng 2 cột phân tách bằng Tab:
    `STR_ID	TARGET_VI`
-   *(Bảo toàn 100% mã `[ICON_XX]`, mọi con số toán học, và mọi tên riêng `KEEP_ORIGINAL`)*.
+   *(Bảo toàn 100% mã `[ICON_XX]`, mọi con số toán học, `KEEP_ORIGINAL` và tên gốc trong `COMPONENT_LABEL`)*.
 3. Ngay sau khi ghi xong mỗi file `.vi.tsv`, chạy ngay lệnh lưu tiến độ:
 ```bash
 ~/.vietsub-kit/bin/vietsub merge-batch --workspace "<workspace_dir>"

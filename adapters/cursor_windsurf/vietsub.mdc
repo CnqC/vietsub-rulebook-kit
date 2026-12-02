@@ -24,12 +24,12 @@ alwaysApply: false
 1. **Khởi tạo (`init`)**:
    - Chạy `~/.vietsub-kit/bin/vietsub init --input "<pdf_path>" [--out-dir "<dir>"] [--preview 3]`.
    - Nếu `total_pages > 25` và chưa chọn chế độ (không có `--auto` / `--preview`), hỏi người dùng muốn **(1) Dịch thử 3 trang đầu (`--preview 3`)** hay **(2) Dịch toàn bộ**.
-2. **Từ điển & Duyệt 1 Lần (`lock-glossary`)**:
-   - Chuẩn hóa `<workspace_dir>/03_Terminology_Glossary.json` với `"physical_card_lock": true`.
-   - Khóa cứng `"KEEP_ORIGINAL"` cho mọi Tên riêng Lá Bài vật lý (VD: `White-backed Woodpecker`), Tên Ô Bản Đồ, Nhân Vật và cột tra cứu A–Z; dùng `"BILINGUAL_ANCHOR"` cho từ khóa kích hoạt trên thẻ (VD: `KHI KÍCH HOẠT (WHEN ACTIVATED)`); dùng `"TRANSLATE_VI"` cho thuật ngữ chung.
-   - Đưa tên file dự kiến **`<Tên game>_VietSub_<Loại tài liệu>.pdf`** + bảng tóm tắt thuật ngữ cho người dùng gõ **`OK`** (bỏ qua nếu `--auto`), rồi chạy `~/.vietsub-kit/bin/vietsub lock-glossary --workspace "<workspace_dir>"`.
-3. **Dịch Tuần Tự Từng Lô TSV & Lưu Checkpoint Ngay (`merge-batch`)**:
-   - Duyệt lần lượt từng file `<workspace_dir>/batches/batch_XXX.tsv`, dịch sang `batch_XXX.vi.tsv` theo đúng 2 cột `STR_ID\tTARGET_VI` (giữ nguyên 100% mã `[ICON_XX]`, con số và từ khóa `KEEP_ORIGINAL`).
+2. **Hồ Sơ Ngữ Cảnh, Từ Điển Hướng A & Duyệt 1 Lần (`lock-glossary`)**:
+   - Hoàn thiện `<workspace_dir>/02_Game_Context_Profile.json` (chủ đề, bối cảnh, mục tiêu, giọng văn) và chuẩn hóa `<workspace_dir>/03_Terminology_Glossary.json` với `"physical_card_lock": true`.
+   - Khóa cứng `"KEEP_ORIGINAL"` cho mọi Tên riêng Lá Bài vật lý / Tên Ô Bản Đồ / Nhân Vật / cột tra cứu A–Z; dùng `"COMPONENT_LABEL"` *(Hướng A)* cho token/vật phẩm có in chữ tiếng Anh trên mặt (VD: `Education (token)`); dùng `"BILINGUAL_ANCHOR"` cho từ khóa kích hoạt trên thẻ; dùng `"CONTEXTUAL_VI"` *(tương thích `"TRANSLATE_VI"`)* để Việt hóa có hồn theo bối cảnh game cho biểu tượng không chữ & thuật ngữ cơ chế.
+   - Đưa tên file dự kiến **`<Tên game>_VietSub_<Loại tài liệu>.pdf`** + tóm tắt bối cảnh & bảng thuật ngữ cho người dùng gõ **`OK`** (bỏ qua nếu `--auto`), rồi chạy `~/.vietsub-kit/bin/vietsub lock-glossary --workspace "<workspace_dir>"`.
+3. **Dịch Tuần Tự Từng Lô TSV Có `section_path` & Lưu Checkpoint Ngay (`merge-batch`)**:
+   - Duyệt lần lượt từng file `<workspace_dir>/batches/batch_XXX.tsv` (4 cột có `section_path`) kết hợp `02_Game_Context_Profile.json`, dịch sang `batch_XXX.vi.tsv` theo đúng 2 cột `STR_ID\tTARGET_VI` (giữ nguyên 100% mã `[ICON_XX]`, con số, `KEEP_ORIGINAL` và tên gốc trong `COMPONENT_LABEL`).
    - Sau mỗi 1–2 lô, gọi ngay `~/.vietsub-kit/bin/vietsub merge-batch --workspace "<workspace_dir>"` để lưu tiến độ vào `progress.json`.
 4. **Kiểm Định Kép (`verify-text` + Tự Rà Soát Ngữ Nghĩa Luật)**:
    - Chạy `~/.vietsub-kit/bin/vietsub verify-text --workspace "<workspace_dir>"`.

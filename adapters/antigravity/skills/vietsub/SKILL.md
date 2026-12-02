@@ -38,15 +38,18 @@ description: Dịch sách luật Board Game (Rulebook, Appendix, Scenario Book, 
   1. **Dịch thử 3 trang đầu (`--preview 3`)** (nhận ngay bản xem trước trong 1–2 phút, ưng ý mới gõ `/vietsub resume` dịch tiếp).
   2. **Dịch toàn bộ cuốn sách**.
 
-### Bước 2 — Lập Từ Điển & Cổng Xác Nhận 1 Lần (`lock-glossary`)
-- Chỉnh sửa `<workspace_dir>/03_Terminology_Glossary.json` đảm bảo `"physical_card_lock": true` và `"policy"` thuộc đúng `{"KEEP_ORIGINAL", "BILINGUAL_ANCHOR", "TRANSLATE_VI"}`:
+### Bước 2 — Hồ Sơ Ngữ Cảnh, Từ Điển Hướng A & Cổng Xác Nhận 1 Lần (`lock-glossary`)
+- Hoàn thiện ngắn gọn `<workspace_dir>/02_Game_Context_Profile.json` (chủ đề, bối cảnh/cốt truyện, vai trò người chơi, giọng văn phù hợp thế giới game, danh sách thành phần).
+- Chỉnh sửa `<workspace_dir>/03_Terminology_Glossary.json` đảm bảo `"physical_card_lock": true` và `"policy"` thuộc `{"KEEP_ORIGINAL", "COMPONENT_LABEL", "BILINGUAL_ANCHOR", "CONTEXTUAL_VI", "TRANSLATE_VI"}`:
   - Khóa cứng `"KEEP_ORIGINAL"` cho mọi Tên riêng Lá Bài vật lý (VD: `White-backed Woodpecker`), Tên Ô Bản Đồ, Nhân Vật và cột tra cứu A–Z.
+  - Dùng `"COMPONENT_LABEL"` *(Hướng A)* cho token/vật phẩm **có in chữ tiếng Anh trên mặt** (VD: `Education (token)`) để người chơi đối chiếu bản vật lý tức thì.
   - Dùng `"BILINGUAL_ANCHOR"` cho từ khóa kích hoạt in trên thẻ (VD: `KHI KÍCH HOẠT (WHEN ACTIVATED)`).
-- Trình bày tên file dự kiến **`<Tên game>_VietSub_<Loại tài liệu>.pdf`** kèm bảng thuật ngữ tóm tắt cho người dùng gõ **`OK`** (bỏ qua nếu `--auto`), sau đó chạy `~/.vietsub-kit/bin/vietsub lock-glossary --workspace "<workspace_dir>"`.
+  - Dùng `"CONTEXTUAL_VI"` để Việt hóa giàu bản sắc, có hồn đúng bối cảnh game cho vật phẩm chỉ mang hình vẽ không chữ (*sách / tri thức*, *Thuộc Hạ*, *Sắc Chỉ*) và thuật ngữ cơ chế.
+- Trình bày tên file dự kiến **`<Tên game>_VietSub_<Loại tài liệu>.pdf`** kèm tóm tắt bối cảnh & bảng thuật ngữ cho người dùng gõ **`OK`** (bỏ qua nếu `--auto`), sau đó chạy `~/.vietsub-kit/bin/vietsub lock-glossary --workspace "<workspace_dir>"`.
 
-### Bước 3 — Dịch Lô TSV Bằng `invoke_subagent` Song Song (`batches/batch_XXX.vi.tsv`)
-- Các lô văn bản nằm tại `<workspace_dir>/batches/batch_XXX.tsv`. Bản dịch ghi vào `batch_XXX.vi.tsv` theo đúng 2 cột `STR_ID\tTARGET_VI` (bảo toàn 100% mã `[ICON_XX]`, số học và từ khóa `KEEP_ORIGINAL`).
-- Nếu có nhiều lô batch, gọi `invoke_subagent` (`TypeName: "self"`) phân chia từng nhóm `batch_XXX.tsv` không trùng lặp để dịch song song tốc độ cao; khi hoàn tất chạy `~/.vietsub-kit/bin/vietsub merge-batch --workspace "<workspace_dir>"`.
+### Bước 3 — Dịch Lô TSV Có Ngữ Cảnh Mục Bằng `invoke_subagent` Song Song (`batches/batch_XXX.vi.tsv`)
+- Các lô văn bản nằm tại `<workspace_dir>/batches/batch_XXX.tsv` (4 cột: `str_id`, `category`, `section_path`, `source_text`). Bản dịch ghi vào `batch_XXX.vi.tsv` theo đúng 2 cột `STR_ID\tTARGET_VI` (bảo toàn 100% mã `[ICON_XX]`, số học, `KEEP_ORIGINAL` và tên gốc trong `COMPONENT_LABEL`).
+- Nếu có nhiều lô batch, gọi `invoke_subagent` (`TypeName: "self"`) truyền kèm `02_Game_Context_Profile.json` + `03_Terminology_Glossary.json` và phân chia từng nhóm `batch_XXX.tsv` không trùng lặp để dịch song song tốc độ cao, tự nhiên theo đúng `section_path`; khi hoàn tất chạy `~/.vietsub-kit/bin/vietsub merge-batch --workspace "<workspace_dir>"`.
 
 ### Bước 4 — Cổng QA Toán Học `0-Token` & Kiểm Định Ngữ Nghĩa Luật (`verify-text`)
 - Chạy `~/.vietsub-kit/bin/vietsub verify-text --workspace "<workspace_dir>"`.
