@@ -172,3 +172,174 @@ def test_doctor_checks_all_four_bevietnampro_styles(capsys) -> None:
         "BeVietnamPro-Italic.ttf",
         "BeVietnamPro-BoldItalic.ttf",
     ]
+
+
+def test_column_gutter_blocks_cross_column_icon_merge(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("VIETSUB_KIT_HOME", str(tmp_path / "kit_home"))
+    from vietsub_kit.extractor import extract_pdf
+
+    pdf_path = tmp_path / "Two_Column_Gutter.pdf"
+    doc = fitz.open()
+    p = doc.new_page(width=595.0, height=400.0)
+
+    # Left column x = 45..268 (4 full-width lines so x1 ~ 265)
+    left_lines = [
+        "Left column first line stretches across the column width",
+        "Left column second line stretches right up to the gutter",
+        "Left column third line stretches across the column width",
+        "Left column fourth line ends cleanly at the right edge.",
+    ]
+    for idx, txt in enumerate(left_lines):
+        p.insert_text((45.0, 80.0 + idx * 14.0), txt, fontsize=10.0, fontname="helv")
+
+    # Right column x = 305..545 (clean 18pt gutter between x=287 and x=305)
+    # Put a 12x12pt icon right at the start of line 2 in the right column (x=305..317)
+    p.insert_text((305.0, 80.0), "Right column first line of text here.", fontsize=10.0, fontname="helv")
+    badge = p.new_shape()
+    badge.draw_circle((311.0, 91.0), 6.0)
+    badge.finish(color=(0.1, 0.2, 0.5), fill=(0.85, 0.65, 0.15))
+    badge.commit()
+    p.insert_text((321.0, 94.0), "Right column second line with icon.", fontsize=10.0, fontname="helv")
+    p.insert_text((305.0, 108.0), "Right column third line continues here.", fontsize=10.0, fontname="helv")
+    p.insert_text((305.0, 122.0), "Right column fourth line ends cleanly.", fontsize=10.0, fontname="helv")
+    doc.save(pdf_path)
+    doc.close()
+
+    ws_dir, _ = create_or_load_workspace(pdf_path, tmp_path / "out")
+    extract_pdf(pdf_path, ws_dir)
+    blocks = [
+        TextBlockRecord.from_dict(b)
+        for b in json.loads((ws_dir / "layout_boxes.json").read_text(encoding="utf-8"))["blocks"]
+    ]
+
+    for b in blocks:
+        assert not ("Left column" in b.source_text and "Right column" in b.source_text), (
+            f"Cross-column merge leaked across gutter: {b.source_text}"
+        )
+
+
+def test_paragraph_merges_across_orig_block_and_tall_icon_indent(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("VIETSUB_KIT_HOME", str(tmp_path / "kit_home"))
+    from vietsub_kit.extractor import extract_pdf
+
+    pdf_path = tmp_path / "Tall_Icon_Paragraph.pdf"
+    doc = fitz.open()
+    p = doc.new_page(width=450.0, height=300.0)
+
+    # Tall 22x22pt badge at top-left of paragraph (x=45..67, y=72..94)
+    badge = p.new_shape()
+    badge.draw_rect(fitz.Rect(45.0, 72.0, 67.0, 94.0))
+    badge.finish(color=(0.2, 0.1, 0.1), fill=(0.75, 0.2, 0.2))
+    badge.commit()
+
+    # Line 1 & Line 2 indented to x=74 beside the 22pt badge; Line 3 returns to x=45
+    p.insert_text((74.0, 82.0), "This rule starts right next to a tall badge", fontsize=10.0, fontname="helv")
+    p.insert_text((74.0, 96.0), "and wraps its second line beside the icon", fontsize=10.0, fontname="helv")
+    p.insert_text((45.0, 110.0), "before returning cleanly to full column width.", fontsize=10.0, fontname="helv")
+    doc.save(pdf_path)
+    doc.close()
+
+    ws_dir, _ = create_or_load_workspace(pdf_path, tmp_path / "out")
+    extract_pdf(pdf_path, ws_dir)
+    blocks = [
+        TextBlockRecord.from_dict(b)
+        for b in json.loads((ws_dir / "layout_boxes.json").read_text(encoding="utf-8"))["blocks"]
+    ]
+
+    merged = [b for b in blocks if "This rule starts" in b.source_text]
+    assert len(merged) == 1
+    blk = merged[0]
+    assert "wraps its second line" in blk.source_text
+    assert "full column width." in blk.source_text
+    assert 12.5 <= blk.line_pitch_pt <= 15.5
+
+
+def test_optical_font_size_and_native_line_pitch_and_independent_icon_scale(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setenv("VIETSUB_KIT_HOME", str(tmp_path / "kit_home"))
+    from vietsub_kit.extractor import extract_pdf
+
+    pdf_path = tmp_path / "Pitch_And_Icon_Scale.pdf"
+    doc = fitz.open()
+    p = doc.new_page(width=460.0, height=340.0)
+    # 3 lines with explicit generous 15.5pt line pitch (10pt Helvetica)
+    p.insert_text((45.0, 80.0), "Line one explains how to spend", fontsize=10.0, fontname="helv")
+    p.insert_text((45.0, 95.5), "your resources on turn two and", fontsize=10.0, fontname="helv")
+    p.insert_text((45.0, 111.0), "draw extra cards at round end.", fontsize=10.0, fontname="helv")
+
+    # Separate block with an inline 15x15pt icon
+    p.insert_text((45.0, 165.0), "Pay 2 ", fontsize=10.0, fontname="helv")
+    coin = p.new_shape()
+    coin.draw_circle((84.0, 161.0), 7.5)
+    coin.finish(color=(0.3, 0.2, 0.0), fill=(0.95, 0.80, 0.10))
+    coin.commit()
+    p.insert_text((95.0, 165.0), " to advance one step.", fontsize=10.0, fontname="helv")
+    doc.save(pdf_path)
+    doc.close()
+
+    ws_dir, _ = create_or_load_workspace(pdf_path, tmp_path / "out")
+    extract_pdf(pdf_path, ws_dir)
+    blocks = [
+        TextBlockRecord.from_dict(b)
+        for b in json.loads((ws_dir / "layout_boxes.json").read_text(encoding="utf-8"))["blocks"]
+    ]
+
+    para_blk = next(b for b in blocks if "Line one explains" in b.source_text)
+    icon_blk = next(b for b in blocks if "[ICON_" in b.source_text)
+    assert 14.5 <= para_blk.line_pitch_pt <= 16.5
+    assert para_blk.optical_font_size_pt > 0.0
+
+    tmap = json.loads((ws_dir / "translations_map.json").read_text(encoding="utf-8"))
+    tmap[para_blk.str_id] = (
+        "Dòng một giải thích cách dùng tài nguyên của bạn trong lượt hai và rút thêm bài khi kết thúc vòng."
+    )
+    tok = icon_blk.inline_icons[0].token
+    tmap[icon_blk.str_id] = f"Trả 2 {tok} để tiến thêm một bước."
+    (ws_dir / "translations_map.json").write_text(
+        json.dumps(tmap, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    # Force prose font_scale=0.80 on icon block -> icon MUST keep ~1.0x size, not shrink to 0.80x!
+    (ws_dir / "layout_overrides.json").write_text(
+        json.dumps({icon_blk.block_id: {"font_scale": 0.80}}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+    cleaned = clean_pdf_pages(pdf_path, ws_dir)
+    qa = render_localized_pages(cleaned, ws_dir, _fonts_dir())
+    rep_by_id = {b["block_id"]: b for b in qa["pages"][0]["blocks"]}
+
+    para_lines = rep_by_id[para_blk.block_id]["rendered_line_rects"]
+    assert len(para_lines) >= 2
+    rendered_pitch = para_lines[1]["y"] - para_lines[0]["y"]
+    assert rendered_pitch >= 14.0, f"Expected native line pitch ~15.5pt, got {rendered_pitch}"
+
+    # Verify placed inline icon kept >= 92% of its original width despite 0.80 font_scale
+    with fitz.open(ws_dir / "localized_draft.pdf") as ldoc:
+        imgs = [info for info in ldoc[0].get_image_info(xrefs=True) if info.get("bbox")]
+        icon_imgs = [
+            info
+            for info in imgs
+            if 10.0 <= (info["bbox"][2] - info["bbox"][0]) <= 24.0
+            and abs(info["bbox"][1] - icon_blk.bbox_pt.y) <= 15.0
+        ]
+        assert icon_imgs, "Expected inline icon image on localized_draft.pdf"
+        placed_w = icon_imgs[0]["bbox"][2] - icon_imgs[0]["bbox"][0]
+        assert placed_w >= icon_blk.inline_icons[0].width_pt * 0.92, (
+            f"Inline icon shrank with prose font_scale: placed_w={placed_w}, orig={icon_blk.inline_icons[0].width_pt}"
+        )
+
+
+def test_legacy_layout_boxes_without_v13_fields_load_cleanly() -> None:
+    legacy_payload = {
+        "block_id": "P01_B001",
+        "str_id": "S0001",
+        "page_number": 1,
+        "category": "BODY",
+        "source_text": "Legacy block",
+        "bbox_pt": {"x": 10.0, "y": 20.0, "width": 100.0, "height": 14.0},
+    }
+    rec = TextBlockRecord.from_dict(legacy_payload)
+    assert rec.line_pitch_pt == 0.0
+    assert rec.optical_font_size_pt == 0.0
+    assert rec.section_path == ""

@@ -31,7 +31,119 @@ from vietsub_kit.models import (
     TextBlockRecord,
 )
 from vietsub_kit.naming import build_output_filename, infer_game_and_doctype
-from vietsub_kit.workspace import load_matching_glossary, now_iso, save_job_state
+from vietsub_kit.workspace import get_bundled_root, load_matching_glossary, now_iso, save_job_state
+
+import threading
+
+_OPTICAL_FONT_TLS = threading.local()
+_ICON_TOKEN_STRIP_RE = re.compile(r"\[ICON_[A-Za-z0-9_.-]+\]")
+
+
+def _get_optical_ref_fonts() -> dict[str, fitz.Font]:
+    """Return thread-local BeVietnamPro fitz.Font instances for optical width calibration."""
+    cached = getattr(_OPTICAL_FONT_TLS, "fonts", None)
+    if isinstance(cached, dict) and cached:
+        return cached
+    fonts_dir = get_bundled_root() / "fonts"
+    mapping = {
+        "regular": "BeVietnamPro-Regular.ttf",
+        "bold": "BeVietnamPro-Bold.ttf",
+        "italic": "BeVietnamPro-Italic.ttf",
+        "bold_italic": "BeVietnamPro-BoldItalic.ttf",
+    }
+    loaded: dict[str, fitz.Font] = {}
+    for k, fname in mapping.items():
+        fpath = fonts_dir / fname
+        if fpath.exists():
+            try:
+                loaded[k] = fitz.Font(fontfile=str(fpath))
+            except Exception:
+                pass
+    _OPTICAL_FONT_TLS.fonts = loaded
+    return loaded
+
+
+def _detect_column_gutters(
+    raw_lines: list[dict[str, Any]],
+    page_width: float,
+) -> list[tuple[float, float]]:
+    """Detect clear vertical whitespace gutters separating 2+ text columns on a page."""
+    if page_width < 200.0 or len(raw_lines) < 4:
+        return []
+
+    horiz_lines = [
+        ln
+        for ln in raw_lines
+        if abs(float(ln.get("rotation_deg", 0.0))) <= 1.0
+        and ln["bbox"].width >= 22.0
+        and ln["bbox"].width <= page_width * 0.56
+    ]
+    if len(horiz_lines) < 4:
+        return []
+
+    x_lo = max(10, int(math.floor(page_width * 0.16)))
+    x_hi = min(int(math.ceil(page_width)) - 10, int(math.ceil(page_width * 0.84)))
+    if x_hi <= x_lo + 10:
+        return []
+
+    # Pre-filter side-by-side pairs (same/nearby vertical band) to prove genuine multi-column layout
+    side_pairs: list[tuple[float, float]] = []
+    for i, a in enumerate(horiz_lines):
+        ba: BBoxPt = a["bbox"]
+        for j in range(i + 1, len(horiz_lines)):
+            b = horiz_lines[j]
+            bb: BBoxPt = b["bbox"]
+            if _vertical_overlap_ratio(ba, bb) < 0.35:
+                continue
+            left_b, right_b = (ba, bb) if ba.x <= bb.x else (bb, ba)
+            gap = right_b.x - left_b.x1
+            if gap >= 9.0:
+                side_pairs.append((left_b.x1, right_b.x))
+
+    if len(side_pairs) < 2:
+        return []
+
+    free_xs: list[int] = []
+    for x in range(x_lo, x_hi + 1):
+        xf = float(x)
+        crossed = sum(1 for ln in horiz_lines if ln["bbox"].x + 2.0 < xf < ln["bbox"].x1 - 2.0)
+        if crossed > 0:
+            continue
+        pair_votes = sum(1 for lx1, rx0 in side_pairs if lx1 - 1.0 <= xf <= rx0 + 1.0)
+        if pair_votes >= 2:
+            free_xs.append(x)
+
+    if not free_xs:
+        return []
+
+    gutters: list[tuple[float, float]] = []
+    run_start = free_xs[0]
+    run_prev = free_xs[0]
+    for x in free_xs[1:]:
+        if x == run_prev + 1:
+            run_prev = x
+        else:
+            if (run_prev - run_start + 1) >= 8:
+                gutters.append((float(run_start), float(run_prev)))
+            run_start = x
+            run_prev = x
+    if (run_prev - run_start + 1) >= 8:
+        gutters.append((float(run_start), float(run_prev)))
+    return gutters
+
+
+def _crosses_gutter(x_left: float, x_right: float, gutters: list[tuple[float, float]]) -> bool:
+    """Return True if a horizontal bridge [x_left, x_right] crosses any detected column gutter."""
+    lo, hi = (x_left, x_right) if x_left <= x_right else (x_right, x_left)
+    for gx0, gx1 in gutters:
+        g_mid = (gx0 + gx1) * 0.5
+        if lo <= g_mid <= hi:
+            return True
+    return False
+
+
+def _column_index_for_x(cx: float, gutters: list[tuple[float, float]]) -> int:
+    return sum(1 for gx0, gx1 in gutters if cx > (gx0 + gx1) * 0.5)
 
 APPENDIX_HINT_RE = re.compile(
     r"\b(appendix|card|cards|almanac|compendium|reference|index|glossary|birds?|animals?|projects?|deck|promo)\b",
@@ -955,12 +1067,12 @@ def _compute_flow_bands(
             line_right_caps.append(block_max_x1)
 
     band_groups: list[list[dict[str, Any]]] = [[lines[0]]]
-    band_x0 = lines[0]["bbox"].x
+    band_x0 = lines[0].get("text_bbox", lines[0]["bbox"]).x
     band_cap = line_right_caps[0]
 
     for idx in range(1, len(lines)):
         ln = lines[idx]
-        cur_x0 = ln["bbox"].x
+        cur_x0 = ln.get("text_bbox", ln["bbox"]).x
         cur_cap = line_right_caps[idx]
         if abs(cur_x0 - band_x0) >= 12.0 or abs(cur_cap - band_cap) >= 16.0:
             band_groups.append([ln])
@@ -974,10 +1086,10 @@ def _compute_flow_bands(
 
     bands: list[BBoxPt] = []
     for b_lines in band_groups:
-        bx0 = min(l["bbox"].x for l in b_lines)
-        by0 = min(l["bbox"].y for l in b_lines)
-        by1 = max(l["bbox"].y1 for l in b_lines)
-        band_raw_x1 = max(l["bbox"].x1 for l in b_lines)
+        bx0 = min(l.get("text_bbox", l["bbox"]).x for l in b_lines)
+        by0 = min(l.get("text_bbox", l["bbox"]).y for l in b_lines)
+        by1 = max(l.get("text_bbox", l["bbox"]).y1 for l in b_lines)
+        band_raw_x1 = max(l.get("text_bbox", l["bbox"]).x1 for l in b_lines)
 
         right_obs = [
             obs
@@ -1162,7 +1274,11 @@ def _extract_page_logical_blocks(
     if not raw_lines:
         return []
 
+    page_width = float(page.rect.width)
+    column_gutters = _detect_column_gutters(raw_lines, page_width)
+
     # Step 2: Merge collinear horizontal line fragments bridged by an inline icon or tiny kerning gap
+    # (never merging across a detected vertical column gutter!)
     raw_lines.sort(key=lambda r: (round(r["bbox"].y, 1), r["bbox"].x))
     merged_lines: list[dict[str, Any]] = []
     used_line = [False] * len(raw_lines)
@@ -1190,6 +1306,8 @@ def _extract_page_logical_blocks(
                     gap = nxt["bbox"].x - cur["bbox"].x1
                     if gap < -3.0:
                         continue
+                    if column_gutters and _crosses_gutter(cur["bbox"].x1, nxt["bbox"].x, column_gutters):
+                        continue
                     tiny_kerning_gap = gap <= max(cur["font_size_pt"], nxt["font_size_pt"]) * 0.55 and (
                         cur["is_bold"] == nxt["is_bold"]
                     )
@@ -1210,14 +1328,21 @@ def _extract_page_logical_blocks(
                         extended = True
         merged_lines.append(cur)
 
-    # Step 3: Run inline icon detection on each logical line (preventing duplicate claims of graphics)
+    # Step 3: Run inline icon detection on each logical line (preventing duplicate claims & cross-gutter claims)
     icon_counter = 1
     claimed_graphic_ids: set[int] = set()
     enriched_lines: list[dict[str, Any]] = []
 
     for ml in merged_lines:
+        ml_col = _column_index_for_x(ml["bbox"].x + ml["bbox"].width * 0.5, column_gutters) if column_gutters else 0
         available_graphics = [
-            g for idx_g, g in enumerate(all_small_graphics) if idx_g not in claimed_graphic_ids
+            g
+            for idx_g, g in enumerate(all_small_graphics)
+            if idx_g not in claimed_graphic_ids
+            and (
+                not column_gutters
+                or _column_index_for_x(g.x + g.width * 0.5, column_gutters) == ml_col
+            )
         ]
         line_text, line_icons = detect_and_extract_inline_icons(
             page=page,
@@ -1231,6 +1356,11 @@ def _extract_page_logical_blocks(
         line_text_clean = re.sub(r" {2,}", " ", line_text).strip()
         if not line_text_clean:
             continue
+
+        # Preserve pure text bbox before expanding with tall inline icons so vertical pitch & line-to-line
+        # grouping never get distorted by 20-26pt leading callout badges.
+        ml["text_bbox"] = ml["bbox"]
+        ml["col_idx"] = ml_col
 
         if line_icons:
             icon_counter += len(line_icons)
@@ -1252,38 +1382,80 @@ def _extract_page_logical_blocks(
 
     # Step 3.5: Assemble multi-column TOC / dot-leader rows (prefix + label/dots + page_num)
     enriched_lines = _assemble_toc_rows(enriched_lines)
+    for el in enriched_lines:
+        el.setdefault("text_bbox", el["bbox"])
+        el.setdefault(
+            "col_idx",
+            _column_index_for_x(el["text_bbox"].x + el["text_bbox"].width * 0.5, column_gutters)
+            if column_gutters
+            else 0,
+        )
 
-    # Step 4: Group lines belonging to the same column/paragraph block (robust to multi-column Y interleaving,
-    # dot-leader index/TOC rows, large floating card mockup splits, and smaller graphic runaround bands)
-    enriched_lines.sort(key=lambda r: (r["orig_block"], r["bbox"].y, r["bbox"].x))
+    # Step 4: Group lines belonging to the same column/paragraph block (cohesive across PyMuPDF orig_block splits,
+    # tall leading inline icon indents, centered short last lines, and graphic runaround bands)
+    enriched_lines.sort(key=lambda r: (r["col_idx"], round(r["text_bbox"].y, 1), r["text_bbox"].x))
     grouped_blocks: list[dict[str, Any]] = []
 
     for ln in enriched_lines:
         starts_new_bullet = bool(BULLET_START_RE.match(ln["text"]))
         is_toc_ln = bool(ln.get("toc_structure")) or bool(DOT_LEADER_LINE_RE.search(ln["text"]))
         matched_grp: dict[str, Any] | None = None
+        ln_tb: BBoxPt = ln["text_bbox"]
 
         if not starts_new_bullet and not is_toc_ln:
             for cand_grp in reversed(grouped_blocks):
-                if cand_grp["orig_block"] != ln["orig_block"]:
-                    break
+                if cand_grp["col_idx"] != ln["col_idx"]:
+                    continue
                 prev_ln = cand_grp["lines"][-1]
+                prev_tb: BBoxPt = prev_ln["text_bbox"]
                 if prev_ln.get("toc_structure") or DOT_LEADER_LINE_RE.search(prev_ln["text"]):
                     continue
-                v_gap = ln["bbox"].y - prev_ln["bbox"].y1
+                v_gap = ln_tb.y - prev_tb.y1
+                if v_gap > max(prev_ln["font_size_pt"] * 2.5, 36.0):
+                    break
+
                 same_style = (
                     abs(ln["font_size_pt"] - prev_ln["font_size_pt"]) <= 0.8
                     and ln["is_bold"] == prev_ln["is_bold"]
+                    and ln["is_italic"] == prev_ln["is_italic"]
                     and ln["color_hex"] == prev_ln["color_hex"]
                     and abs(ln["rotation_deg"] - prev_ln["rotation_deg"]) <= 0.5
                     and abs(ln["rotation_deg"]) <= 1.0
                 )
                 horiz_overlap = (
-                    min(ln["bbox"].x1, cand_grp["bbox"].x1) - max(ln["bbox"].x, cand_grp["bbox"].x)
+                    min(ln_tb.x1, cand_grp["bbox"].x1) - max(ln_tb.x, cand_grp["bbox"].x)
                 ) > 4.0
-                tight_leading = -2.5 <= v_gap <= max(prev_ln["font_size_pt"] * 0.72, 6.0)
+                same_orig_block = cand_grp["orig_block"] == ln["orig_block"]
+                max_v_gap = (
+                    max(prev_ln["font_size_pt"] * 0.72, 6.0)
+                    if same_orig_block
+                    else max(prev_ln["font_size_pt"] * 0.62, 5.5)
+                )
+                tight_leading = -2.5 <= v_gap <= max_v_gap
                 if not (same_style and horiz_overlap and tight_leading):
                     continue
+
+                # Guard against merging genuinely distinct paragraphs when PyMuPDF split orig_block
+                if not same_orig_block:
+                    prev_txt_stripped = prev_ln["text"].rstrip()
+                    grp_max_w = max(l["text_bbox"].width for l in cand_grp["lines"])
+                    # If the previous line clearly ended a sentence well short of column width, start a new paragraph
+                    if (
+                        prev_txt_stripped
+                        and prev_txt_stripped[-1] in ".!?"
+                        and len(cand_grp["lines"]) >= 2
+                        and prev_tb.width < grp_max_w * 0.72
+                    ):
+                        continue
+                    # If internal line gap is already known, reject inter-paragraph gaps > internal gap + 2.2pt
+                    if len(cand_grp["lines"]) >= 2:
+                        internal_gaps = [
+                            cand_grp["lines"][k]["text_bbox"].y - cand_grp["lines"][k - 1]["text_bbox"].y1
+                            for k in range(1, len(cand_grp["lines"]))
+                        ]
+                        med_gap = float(np.median(internal_gaps))
+                        if v_gap > med_gap + 2.5:
+                            continue
 
                 # Keep consecutive short "Role: Name" credit/metadata rows as independent 1-line blocks at exact Y
                 prev_txt_s = prev_ln["text"].strip()
@@ -1313,40 +1485,49 @@ def _extract_page_logical_blocks(
                     if hits_new_mockup:
                         continue
 
-                ln_cx = ln["bbox"].x + ln["bbox"].width * 0.5
-                prev_cx = prev_ln["bbox"].x + prev_ln["bbox"].width * 0.5
-                grp_cx = cand_grp["bbox"].x + cand_grp["bbox"].width * 0.5
-                is_centered_stack = abs(ln_cx - prev_cx) <= 5.0 and abs(ln_cx - grp_cx) <= 6.0
+                ln_cx = ln_tb.x + ln_tb.width * 0.5
+                prev_cx = prev_tb.x + prev_tb.width * 0.5
+                grp_cx = cand_grp["text_bbox"].x + cand_grp["text_bbox"].width * 0.5
+                is_centered_stack = abs(ln_cx - prev_cx) <= 8.0 and abs(ln_cx - grp_cx) <= 10.0
 
-                # Left-margin jump: keep together for centered stacked lists or Case 2 runaround around a non-mockup icon
-                left_jump = abs(ln["bbox"].x - prev_ln["bbox"].x)
-                if left_jump >= max(24.0, prev_ln["font_size_pt"] * 2.2) and not is_centered_stack:
-                    if ln["bbox"].x < prev_ln["bbox"].x:
+                # Collect tall inline icons already claimed by lines in cand_grp as valid notch occupants
+                grp_icon_boxes = [
+                    ic.orig_bbox_pt
+                    for gln in cand_grp["lines"]
+                    for ic in gln.get("inline_icons", [])
+                ]
+                notch_obstacles = list(non_mockup_obstacles) + grp_icon_boxes
+
+                # Left-margin jump: keep together for centered stacked lists, tall leading icon indents,
+                # or Case 2 runaround around a non-mockup icon
+                left_jump = abs(ln_tb.x - prev_tb.x)
+                if left_jump >= max(20.0, prev_ln["font_size_pt"] * 2.0) and not is_centered_stack:
+                    if ln_tb.x < prev_tb.x:
                         notch = BBoxPt(
-                            x=ln["bbox"].x - 4.0,
+                            x=ln_tb.x - 4.0,
                             y=cand_grp["bbox"].y - 4.0,
-                            width=(prev_ln["bbox"].x - ln["bbox"].x) + 8.0,
+                            width=(prev_tb.x - ln_tb.x) + 8.0,
                             height=cand_grp["bbox"].height + 8.0,
                         )
                     else:
                         notch = BBoxPt(
-                            x=prev_ln["bbox"].x - 4.0,
-                            y=ln["bbox"].y - 4.0,
-                            width=(ln["bbox"].x - prev_ln["bbox"].x) + 8.0,
-                            height=max(ln["bbox"].height, 20.0) + 8.0,
+                            x=prev_tb.x - 4.0,
+                            y=ln_tb.y - 4.0,
+                            width=(ln_tb.x - prev_tb.x) + 8.0,
+                            height=max(ln_tb.height, 20.0) + 8.0,
                         )
                     has_left_notch_obs = any(
                         obs.intersects(notch) and _intersection_area(obs, notch) >= 40.0
-                        for obs in non_mockup_obstacles
+                        for obs in notch_obstacles
                     )
                     if not has_left_notch_obs:
                         continue
 
                 # Right-edge expansion: Case 1 splits around mockup_zones; Case 2 keeps non-mockup icon runarounds together
-                grp_max_x1 = max(l["bbox"].x1 for l in cand_grp["lines"])
-                if len(cand_grp["lines"]) >= 2 and (ln["bbox"].x1 - grp_max_x1) >= 30.0:
+                grp_max_x1 = max(l["text_bbox"].x1 for l in cand_grp["lines"])
+                if len(cand_grp["lines"]) >= 2 and (ln_tb.x1 - grp_max_x1) >= 30.0:
                     has_right_mockup = any(
-                        grp_max_x1 - 12.0 <= mz.x <= ln["bbox"].x1 + 25.0
+                        grp_max_x1 - 12.0 <= mz.x <= ln_tb.x1 + 25.0
                         and (min(cand_grp["bbox"].y1, mz.y1) - max(cand_grp["bbox"].y, mz.y) > 4.0)
                         for mz in mockup_zones
                     )
@@ -1356,12 +1537,12 @@ def _extract_page_logical_blocks(
                         right_notch = BBoxPt(
                             x=grp_max_x1 - 6.0,
                             y=cand_grp["bbox"].y - 4.0,
-                            width=(ln["bbox"].x1 - grp_max_x1) + 18.0,
+                            width=(ln_tb.x1 - grp_max_x1) + 18.0,
                             height=cand_grp["bbox"].height + 8.0,
                         )
                         has_right_graphic_obs = any(
                             obs.intersects(right_notch) and _intersection_area(obs, right_notch) >= 40.0
-                            for obs in non_mockup_obstacles
+                            for obs in notch_obstacles
                         )
                         if not has_right_graphic_obs:
                             continue
@@ -1372,12 +1553,16 @@ def _extract_page_logical_blocks(
         if matched_grp is not None:
             matched_grp["lines"].append(ln)
             matched_grp["bbox"] = _union_bbox(matched_grp["bbox"], ln["bbox"])
+            matched_grp["text_bbox"] = _union_bbox(matched_grp["text_bbox"], ln_tb)
+            matched_grp["orig_block"] = ln["orig_block"]
         else:
             grouped_blocks.append(
                 {
                     "orig_block": ln["orig_block"],
+                    "col_idx": ln["col_idx"],
                     "lines": [ln],
                     "bbox": ln["bbox"],
+                    "text_bbox": ln_tb,
                 }
             )
 
@@ -1459,9 +1644,23 @@ def _extract_page_logical_blocks(
                 joined = f"{joined} {nxt_txt}"
             all_icons.extend(nxt_ln["inline_icons"])
 
-        flow_bands = _compute_flow_bands(lines, effective_obstacles, alignment)
-        orig_line_rects = [l["bbox"] for l in lines]
+        flow_obs = list(effective_obstacles) + [ic.orig_bbox_pt for ic in all_icons]
+        flow_bands = _compute_flow_bands(lines, flow_obs, alignment)
+        orig_line_rects = [l.get("text_bbox", l["bbox"]) for l in lines]
         needs_halo = _sample_dark_bg_needs_halo(page_rgb, bbox, first["text_rgb"], scale=page_rgb_scale)
+
+        # Measure real vertical line pitch from consecutive text lines inside this paragraph
+        line_pitch_pt = 0.0
+        if len(lines) >= 2 and abs(first["rotation_deg"]) <= 1.0:
+            deltas = []
+            for idx_k in range(1, len(lines)):
+                dy = lines[idx_k].get("text_bbox", lines[idx_k]["bbox"]).y - lines[idx_k - 1].get(
+                    "text_bbox", lines[idx_k - 1]["bbox"]
+                ).y
+                if dy >= first["font_size_pt"] * 0.78:
+                    deltas.append(dy)
+            if deltas:
+                line_pitch_pt = round(float(np.median(deltas)), 2)
 
         out_blocks.append(
             {
@@ -1481,8 +1680,55 @@ def _extract_page_logical_blocks(
                 "flow_bands": flow_bands,
                 "orig_line_rects": orig_line_rects,
                 "toc_structure": toc_struct,
+                "line_pitch_pt": line_pitch_pt,
+                "optical_font_size_pt": 0.0,
+                "_raw_lines": lines,
             }
         )
+
+    # Calibrate unified per-style-tier line_pitch_pt (for single-line blocks) & optical_font_size_pt
+    ref_fonts = _get_optical_ref_fonts()
+    tier_pitches: dict[tuple[float, bool], list[float]] = {}
+    tier_width_ratios: dict[tuple[float, bool, bool], list[float]] = {}
+
+    for blk in out_blocks:
+        fs_tier = round(blk["font_size_pt"] * 2.0) / 2.0
+        if blk["line_pitch_pt"] > 0.0:
+            tier_pitches.setdefault((fs_tier, bool(blk["is_bold"])), []).append(blk["line_pitch_pt"])
+
+        if abs(blk["rotation_deg"]) <= 1.0 and ref_fonts:
+            fk = (
+                "bold_italic"
+                if (blk["is_bold"] and blk["is_italic"])
+                else ("bold" if blk["is_bold"] else ("italic" if blk["is_italic"] else "regular"))
+            )
+            rfont = ref_fonts.get(fk) or ref_fonts.get("regular")
+            if rfont is not None:
+                for ln in blk.get("_raw_lines", []):
+                    plain = _ICON_TOKEN_STRIP_RE.sub("", ln["text"]).strip()
+                    if len(plain) < 12 or "   " in plain or ln.get("inline_icons"):
+                        continue
+                    orig_w = float(ln.get("text_bbox", ln["bbox"]).width)
+                    ref_w = float(rfont.text_length(plain, fontsize=ln["font_size_pt"]))
+                    if orig_w > 12.0 and ref_w > 12.0:
+                        ratio = orig_w / ref_w
+                        if 0.65 <= ratio <= 1.25:
+                            tier_width_ratios.setdefault(
+                                (fs_tier, bool(blk["is_bold"]), bool(blk["is_italic"])), []
+                            ).append(ratio)
+
+    tier_med_pitch = {k: round(float(np.median(v)), 2) for k, v in tier_pitches.items() if v}
+    tier_med_ratio = {
+        k: max(0.78, min(1.04, float(np.median(v)))) for k, v in tier_width_ratios.items() if v
+    }
+
+    for blk in out_blocks:
+        blk.pop("_raw_lines", None)
+        fs_tier = round(blk["font_size_pt"] * 2.0) / 2.0
+        if blk["line_pitch_pt"] <= 0.0:
+            blk["line_pitch_pt"] = tier_med_pitch.get((fs_tier, bool(blk["is_bold"])), 0.0)
+        ratio = tier_med_ratio.get((fs_tier, bool(blk["is_bold"]), bool(blk["is_italic"])), 1.0)
+        blk["optical_font_size_pt"] = round(max(4.5, blk["font_size_pt"] * ratio), 2)
 
     out_blocks.sort(key=lambda b: (round(b["bbox"].y, 1), b["bbox"].x))
     return out_blocks
@@ -1819,6 +2065,9 @@ def extract_pdf(
             flow_bands=blk.get("flow_bands", []),
             orig_line_rects=blk.get("orig_line_rects", []),
             toc_structure=blk.get("toc_structure"),
+            line_pitch_pt=float(blk.get("line_pitch_pt", 0.0) or 0.0),
+            optical_font_size_pt=float(blk.get("optical_font_size_pt", 0.0) or 0.0),
+            section_path=str(blk.get("section_path", "") or ""),
         )
         all_records.append(rec)
 

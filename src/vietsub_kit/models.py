@@ -111,6 +111,9 @@ class TextBlockRecord:
     flow_bands: list[BBoxPt] = field(default_factory=list)
     orig_line_rects: list[BBoxPt] = field(default_factory=list)
     toc_structure: dict[str, Any] | None = None
+    line_pitch_pt: float = 0.0
+    optical_font_size_pt: float = 0.0
+    section_path: str = ""
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> TextBlockRecord:
@@ -139,6 +142,9 @@ class TextBlockRecord:
             flow_bands=[BBoxPt.from_dict(b) for b in data.get("flow_bands", [])],
             orig_line_rects=[BBoxPt.from_dict(b) for b in data.get("orig_line_rects", [])],
             toc_structure=toc_val,
+            line_pitch_pt=round(float(data.get("line_pitch_pt", 0.0) or 0.0), 2),
+            optical_font_size_pt=round(float(data.get("optical_font_size_pt", 0.0) or 0.0), 2),
+            section_path=str(data.get("section_path", "") or ""),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -147,8 +153,12 @@ class TextBlockRecord:
         payload["inline_icons"] = [icon.to_dict() for icon in self.inline_icons]
         payload["flow_bands"] = [b.to_dict() for b in self.flow_bands]
         payload["orig_line_rects"] = [b.to_dict() for b in self.orig_line_rects]
+        payload["line_pitch_pt"] = round(float(self.line_pitch_pt), 2)
+        payload["optical_font_size_pt"] = round(float(self.optical_font_size_pt), 2)
         if self.toc_structure is None:
             payload.pop("toc_structure", None)
+        if not self.section_path:
+            payload.pop("section_path", None)
         return payload
 
 

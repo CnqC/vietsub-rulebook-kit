@@ -397,9 +397,10 @@ def _compute_safe_single_line_bounds(
     if bb.height > block.font_size_pt * 1.65:
         return orig_x, orig_w, align
 
-    # Measure required single-line width at scale=1.0
-    atoms = _tokenize_paragraph(target_text.strip(), font, block.font_size_pt, 1.0, icon_lookup)
-    space_w = float(font.text_length(" ", fontsize=block.font_size_pt))
+    # Measure required single-line width at optical base font size (scale=1.0)
+    base_fs = block.optical_font_size_pt if block.optical_font_size_pt > 0.0 else block.font_size_pt
+    atoms = _tokenize_paragraph(target_text.strip(), font, base_fs, 1.0, icon_lookup)
+    space_w = float(font.text_length(" ", fontsize=base_fs))
     needed_w = 0.0
     for idx_a, a in enumerate(atoms):
         needed_w += (space_w if (idx_a > 0 and a.space_before) else 0.0) + a.width_pt
@@ -641,14 +642,26 @@ def _wrap_text_and_icons(
     return lines, horiz_overflow
 
 
-def _compute_wrapped_height(lines: list[WrappedLine], fontsize: float) -> float:
+def _compute_wrapped_height(
+    lines: list[WrappedLine],
+    fontsize: float,
+    line_height: float | None = None,
+) -> float:
     if not lines:
         return 0.0
-    line_height = fontsize * LINE_HEIGHT_RATIO
+    eff_lh = line_height if (line_height is not None and line_height > 0.0) else (fontsize * LINE_HEIGHT_RATIO)
     max_icon_first = max((a.height_pt for a in lines[0].atoms if a.kind == "icon"), default=0.0)
     if len(lines) == 1:
         return max(fontsize * 1.15, max_icon_first)
-    return (len(lines) - 1) * line_height + max(fontsize * 1.18, max_icon_first)
+    return (len(lines) - 1) * eff_lh + max(fontsize * 1.18, max_icon_first)
+
+
+def _resolve_line_height(block: TextBlockRecord, fs: float, base_fs: float) -> float:
+    """Use the original PDF's measured line_pitch_pt when available, bounded safely for Vietnamese diacritics."""
+    if block.line_pitch_pt > 0.0 and base_fs > 0.0:
+        scaled_pitch = block.line_pitch_pt * (fs / base_fs)
+        return max(fs * 1.12, min(fs * 1.75, scaled_pitch))
+    return fs * LINE_HEIGHT_RATIO
 
 
 def _draw_stroke_halo_backdrop(
@@ -1047,15 +1060,20 @@ def _render_single_block(
     dot_match = None if "\n" in target_text else DOT_LEADER_SPLIT_RE.match(target_text.strip())
     effective_target_text = target_text
 
+    base_fs = block.optical_font_size_pt if block.optical_font_size_pt > 0.0 else block.font_size_pt
+
     chosen_scale = fit_scales[-1]
     chosen_lines: list[WrappedLine] = []
-    chosen_fs = max(4.5, block.font_size_pt * user_font_scale * chosen_scale)
+    chosen_fs = max(4.5, base_fs * user_font_scale * chosen_scale)
+    chosen_lh = _resolve_line_height(block, chosen_fs, base_fs)
     chosen_h = 0.0
     overflow = True
 
     for scale in fit_scales:
-        fs = max(4.5, block.font_size_pt * user_font_scale * scale)
-        icon_scale = min(1.0, user_font_scale * scale)
+        fs = max(4.5, base_fs * user_font_scale * scale)
+        cur_lh = _resolve_line_height(block, fs, base_fs)
+        # Decouple inline icon scale from prose font scaling so icons stay crisp at native 1.0x size
+        icon_scale = 1.0 if scale >= 0.84 else max(0.88, scale / 0.84)
         candidate_text = effective_target_text
         if dot_match is not None:
             left_part, right_part = dot_match.group(1).strip(), dot_match.group(2).strip()
@@ -1070,13 +1088,17 @@ def _render_single_block(
 
         bounds_fn: Callable[[int, float], tuple[float, float]] | None = None
         if use_banded_bounds:
-            def _make_bounds_fn(cur_eff_y: float, cur_eff_x: float, cur_eff_w: float) -> Callable[[int, float], tuple[float, float]]:
+            def _make_bounds_fn(
+                cur_eff_y: float,
+                cur_eff_x: float,
+                cur_eff_w: float,
+                bound_lh: float,
+            ) -> Callable[[int, float], tuple[float, float]]:
                 def _fn(line_idx: int, cur_fs: float) -> tuple[float, float]:
-                    lh = cur_fs * LINE_HEIGHT_RATIO
-                    y_top = cur_eff_y + line_idx * lh
+                    y_top = cur_eff_y + line_idx * bound_lh
                     return _resolve_line_x_interval(
                         y_top=y_top,
-                        line_h=lh,
+                        line_h=bound_lh,
                         eff_x=cur_eff_x,
                         eff_w=cur_eff_w,
                         flow_bands=shifted_flow_bands,
@@ -1084,7 +1106,7 @@ def _render_single_block(
                     )
                 return _fn
 
-            bounds_fn = _make_bounds_fn(eff_y, eff_x, eff_w)
+            bounds_fn = _make_bounds_fn(eff_y, eff_x, eff_w, cur_lh)
 
         lines, horiz_over = _wrap_text_and_icons(
             target_text=candidate_text,
@@ -1097,16 +1119,17 @@ def _render_single_block(
             default_x_left=eff_x,
             default_slot_width=flow_w,
         )
-        total_h = _compute_wrapped_height(lines, fs)
+        total_h = _compute_wrapped_height(lines, fs, line_height=cur_lh)
         chosen_scale = scale
         chosen_lines = lines
         chosen_fs = fs
+        chosen_lh = cur_lh
         chosen_h = total_h
         if total_h <= max_box_h and not horiz_over:
             overflow = False
             break
 
-    line_height = chosen_fs * LINE_HEIGHT_RATIO
+    line_height = chosen_lh
     space_w = float(font.text_length(" ", fontsize=chosen_fs))
 
     # Determine local staging coordinates (handles rotated sidebar banners near page edges cleanly)
@@ -1400,6 +1423,73 @@ def _save_flagged_comparison_webp(
     save_flagged_comparison_webp(ref_page, loc_page, out_webp, flagged_rects)
 
 
+def _compute_vertical_stack_dy(
+    blk: TextBlockRecord,
+    prev_rep: dict[str, Any] | None,
+    prev_blk: TextBlockRecord | None,
+    active_page_blks: list[TextBlockRecord],
+    pinfo: PageInfo,
+) -> float:
+    """Preserve natural inter-paragraph gap for stacked same-column prose blocks without side anchors."""
+    if prev_rep is None or prev_blk is None:
+        return 0.0
+    if abs(blk.rotation_deg) > 1.0 or abs(prev_blk.rotation_deg) > 1.0:
+        return 0.0
+    if blk.category.upper() != "BODY" or prev_blk.category.upper() != "BODY":
+        return 0.0
+    if blk.flow_bands or prev_blk.flow_bands or blk.toc_structure or prev_blk.toc_structure:
+        return 0.0
+    if blk.bbox_pt.width < 80.0 or prev_blk.bbox_pt.width < 80.0:
+        return 0.0
+    if abs(blk.bbox_pt.x - prev_blk.bbox_pt.x) > 8.0 or abs(blk.bbox_pt.x1 - prev_blk.bbox_pt.x1) > 18.0:
+        return 0.0
+
+    orig_gap = blk.bbox_pt.y - prev_blk.bbox_pt.y1
+    if not (1.5 <= orig_gap <= 18.0):
+        return 0.0
+
+    # Stay anchored if a horizontal neighbor block, illustration, mockup, or horizontal border sits beside/above blk
+    band_y0 = prev_blk.bbox_pt.y1 - 1.0
+    band_y1 = blk.bbox_pt.y1 + 2.0
+    for other in active_page_blks:
+        if other.block_id in (blk.block_id, prev_blk.block_id):
+            continue
+        ob = other.bbox_pt
+        if ob.y1 > blk.bbox_pt.y - 2.0 and ob.y < blk.bbox_pt.y1 + 2.0:
+            if ob.x1 <= blk.bbox_pt.x + 2.0 or ob.x >= blk.bbox_pt.x1 - 2.0:
+                return 0.0
+    for obs in list(pinfo.graphic_obstacles) + list(pinfo.protected_mockup_zones):
+        if obs.y1 > band_y0 and obs.y < band_y1:
+            return 0.0
+    for seg in pinfo.border_segments:
+        if seg.height <= 4.0 and seg.width >= 20.0:
+            if prev_blk.bbox_pt.y1 - 2.0 <= seg.y <= blk.bbox_pt.y + 2.0:
+                if seg.x1 > blk.bbox_pt.x and seg.x < blk.bbox_pt.x1:
+                    return 0.0
+
+    prev_rb: BBoxPt = prev_rep["rendered_bbox"]
+    prev_fs = float(prev_rep.get("font_size_pt", prev_blk.font_size_pt))
+    prev_lh = _resolve_line_height(
+        prev_blk,
+        prev_fs,
+        prev_blk.optical_font_size_pt if prev_blk.optical_font_size_pt > 0.0 else prev_blk.font_size_pt,
+    )
+    prev_rendered_y1 = prev_rb.y1
+
+    # Case A: Previous paragraph became noticeably shorter -> close excessive empty whitespace gap cleanly
+    if prev_rendered_y1 < prev_blk.bbox_pt.y1 - prev_lh * 0.75:
+        desired_y = prev_rendered_y1 + orig_gap
+        delta = desired_y - blk.bbox_pt.y
+        return round(max(-prev_lh * 1.5, min(0.0, delta)), 2)
+
+    # Case B: Previous paragraph grew slightly taller -> nudge down gently so paragraphs never touch
+    min_safe_y = prev_rendered_y1 + max(2.0, min(orig_gap, 5.0))
+    if min_safe_y > blk.bbox_pt.y + 0.5:
+        return round(min(6.0, min_safe_y - blk.bbox_pt.y), 2)
+
+    return 0.0
+
+
 def render_localized_pages(
     cleaned_pdf: Path,
     ws_dir: Path,
@@ -1525,8 +1615,9 @@ def render_localized_pages(
             body_cols = _infer_page_columns(active_page_blks, float(page.rect.width))
 
             block_reports: list[dict[str, Any]] = []
+            prev_col_rendered: dict[int, tuple[TextBlockRecord, dict[str, Any]]] = {}
             for blk in active_page_blks:
-                ov = overrides_map.get(blk.block_id, {})
+                ov = dict(overrides_map.get(blk.block_id, {}))
                 custom_txt = ov.get("custom_text")
                 if custom_txt is not None:
                     if str(custom_txt).replace("\u200b", "").strip() == "":
@@ -1541,6 +1632,20 @@ def render_localized_pages(
 
                 if not target_text.strip():
                     continue
+
+                col_bucket = int(round(blk.bbox_pt.x / 20.0))
+                if "dy_pt" not in ov:
+                    prev_pair = prev_col_rendered.get(col_bucket)
+                    if prev_pair is not None:
+                        stack_dy = _compute_vertical_stack_dy(
+                            blk=blk,
+                            prev_rep=prev_pair[1],
+                            prev_blk=prev_pair[0],
+                            active_page_blks=active_page_blks,
+                            pinfo=pinfo,
+                        )
+                        if abs(stack_dy) >= 0.5:
+                            ov["dy_pt"] = stack_dy
 
                 rep = _render_single_block(
                     page=page,
@@ -1558,6 +1663,7 @@ def render_localized_pages(
                     cleaned_page=cleaned_page,
                 )
                 block_reports.append(rep)
+                prev_col_rendered[col_bucket] = (blk, rep)
                 total_blocks_rendered += 1
 
             qa_out = audit_page_visual_layout(
