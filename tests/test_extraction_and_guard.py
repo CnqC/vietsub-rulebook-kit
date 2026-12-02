@@ -241,10 +241,15 @@ def test_keep_original_card_lock_and_deterministic_verifier(tmp_path: Path, monk
     assert "\tWhite-backed Woodpecker\n" not in batch_1
     assert "\t2-4\n" not in batch_1
 
-    # Find unlocked str_ids from batch_001.tsv
+    # Find unlocked str_ids from batch_001.tsv (supports v1.2 3-col and v1.3 4-col section_path header)
+    batch_lines = batch_1.splitlines()
+    hdr = [c.strip().lower() for c in batch_lines[0].split("\t")]
+    src_idx = hdr.index("source_text") if "source_text" in hdr else 2
     str_by_text: dict[str, str] = {}
-    for line in batch_1.splitlines()[1:]:
-        sid, _cat, stext = line.split("\t", 2)
+    for line in batch_lines[1:]:
+        parts = line.split("\t")
+        sid = parts[0]
+        stext = "\t".join(parts[src_idx:])
         str_by_text[stext] = sid
 
     header_id = str_by_text["CARD APPENDIX"]

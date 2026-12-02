@@ -23,7 +23,7 @@ from vietsub_kit.io_helper import (
     pick_pdf_gui,
     resolve_output_dir,
 )
-from vietsub_kit.models import GlossaryDoc, JobState
+from vietsub_kit.models import GameContextProfile, GlossaryDoc, JobState
 from vietsub_kit.naming import build_output_filename, resolve_non_colliding_path, slugify_game_name
 from vietsub_kit.studio import apply_quick_replace, generate_static_review_html, serve_studio
 from vietsub_kit.typesetter import render_localized_pages
@@ -219,6 +219,8 @@ def cmd_init(args: argparse.Namespace) -> int:
                 physical_card_lock=True,
                 policy_notes=[
                     "Giữ nguyên 100% tên riêng lá bài vật lý (KEEP_ORIGINAL) và cột tra cứu A-Z để người chơi đối chiếu trực tiếp với bộ bài gốc.",
+                    "Hướng A — COMPONENT_LABEL: Với token/thẻ có in chữ tiếng Anh trên mặt vật phẩm (VD: Education), giữ dạng 'Education (token)' để người chơi tra cứu vật phẩm thật tức thì.",
+                    "Hướng A — CONTEXTUAL_VI: Với vật phẩm chỉ mang biểu tượng hình vẽ không chữ và thuật ngữ cốt truyện/cơ chế, Việt hóa giàu bản sắc đúng bối cảnh trong 02_Game_Context_Profile.json.",
                     "Các từ khóa kích hoạt in trên thẻ dùng BILINGUAL_ANCHOR ở tiêu đề giải thích luật.",
                 ],
                 terms=[],
@@ -258,6 +260,23 @@ def cmd_lock_glossary(args: argparse.Namespace) -> int:
     glossary_path.write_text(json.dumps(glossary.to_dict(), ensure_ascii=False, indent=2), encoding="utf-8")
 
     saved_user_glossary = save_user_glossary(glossary)
+
+    profile_path = ws_dir / "02_Game_Context_Profile.json"
+    if profile_path.exists():
+        try:
+            profile = GameContextProfile.from_dict(json.loads(profile_path.read_text(encoding="utf-8")))
+            if args.game_name:
+                profile.game_title = state.game_name
+            if args.doc_type:
+                profile.doc_type = state.doc_type
+            profile.confirmed = True
+            profile_path.write_text(
+                json.dumps(profile.to_dict(), ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
+
     state.glossary_locked = True
     save_job_state(ws_dir, state)
 
@@ -537,11 +556,16 @@ def cmd_demo(args: argparse.Namespace) -> int:
         if batch_file.name.endswith(".vi.tsv"):
             continue
         vi_lines = []
-        for raw_line in batch_file.read_text(encoding="utf-8").splitlines():
+        raw_lines = batch_file.read_text(encoding="utf-8").splitlines()
+        if not raw_lines:
+            continue
+        header_cols = [c.strip().lower() for c in raw_lines[0].split("\t")]
+        src_col_idx = header_cols.index("source_text") if "source_text" in header_cols else 2
+        for raw_line in raw_lines[1:]:
             parts = raw_line.split("\t")
-            if len(parts) < 3 or parts[0] == "str_id":
+            if len(parts) <= src_col_idx or parts[0].strip().lower() == "str_id":
                 continue
-            sid, _cat, src = parts[0], parts[1], "\t".join(parts[2:])
+            sid, src = parts[0], "\t".join(parts[src_col_idx:])
             if "[ICON_" in src and "Pay 2" in src:
                 # Preserve exact extracted inline icon token dynamically!
                 import re

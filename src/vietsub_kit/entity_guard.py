@@ -42,11 +42,19 @@ def classify_auto_locked_string(
         if glossary is None or glossary.physical_card_lock:
             return (True, text, "PHYSICAL_CARD_LOCK")
 
-    # 4. Exact case-insensitive match against a GlossaryTerm with policy == "KEEP_ORIGINAL"
+    # 4. Exact case-insensitive match against KEEP_ORIGINAL or COMPONENT_LABEL (Approach A)
     if glossary is not None:
         folded = stripped.casefold()
         for term in glossary.terms:
-            if term.policy == "KEEP_ORIGINAL" and term.source_term.strip().casefold() == folded:
+            if term.source_term.strip().casefold() != folded:
+                continue
+            if term.policy == "KEEP_ORIGINAL":
                 return (True, term.target_vi or text, "GLOSSARY_KEEP_ORIGINAL")
+            if term.policy == "COMPONENT_LABEL":
+                label_val = term.target_vi.strip()
+                if not label_val:
+                    ctype = term.component_type.strip()
+                    label_val = f"{term.source_term.strip()} ({ctype})" if ctype else term.source_term.strip()
+                return (True, label_val, "GLOSSARY_COMPONENT_LABEL")
 
     return (False, "", "")

@@ -142,9 +142,13 @@ def verify_translations(ws_dir: Path, strict_mode: bool = False) -> dict[str, An
             glossary = None
 
     keep_original_terms = []
+    component_label_terms = []
     if glossary is not None:
         keep_original_terms = [
             t for t in glossary.terms if t.policy == "KEEP_ORIGINAL" and t.source_term.strip()
+        ]
+        component_label_terms = [
+            t for t in glossary.terms if t.policy == "COMPONENT_LABEL" and t.source_term.strip()
         ]
 
     errors: list[dict[str, Any]] = []
@@ -269,11 +273,37 @@ def verify_translations(ws_dir: Path, strict_mode: bool = False) -> dict[str, An
                     }
                 )
 
+        # 4. COMPONENT_LABEL (Approach A) enforcement: printed English token/component name MUST remain visible
+        for term in component_label_terms:
+            src_term = term.source_term.strip()
+            src_hits = _whole_term_matches(src_term, src)
+            if not src_hits:
+                continue
+            tgt_hits = _whole_term_matches(src_term, target_vi)
+            if len(tgt_hits) < len(src_hits):
+                suggested = term.target_vi.strip() or (
+                    f"{src_term} ({term.component_type.strip()})" if term.component_type.strip() else src_term
+                )
+                errors.append(
+                    {
+                        "str_id": str_id,
+                        "code": "COMPONENT_LABEL_VIOLATION",
+                        "message": (
+                            f"COMPONENT_LABEL term '{src_term}' (expected form e.g. '{suggested}') "
+                            f"appeared {len(src_hits)} time(s) in {str_id} but only {len(tgt_hits)} time(s) in target_vi."
+                        ),
+                        "source_text": src,
+                        "target_vi": target_vi,
+                    }
+                )
+
     passed = (len(errors) == 0 and len(warnings) == 0) if strict_mode else (len(errors) == 0)
+    context_profile_loaded = (ws_dir / "02_Game_Context_Profile.json").exists()
 
     report = {
         "passed": passed,
         "strict_mode": strict_mode,
+        "context_profile_loaded": context_profile_loaded,
         "total_strings": len(unique_rows),
         "errors": errors,
         "warnings": warnings,
@@ -285,6 +315,7 @@ def verify_translations(ws_dir: Path, strict_mode: bool = False) -> dict[str, An
     )
     return {
         "passed": passed,
+        "context_profile_loaded": context_profile_loaded,
         "total_strings": len(unique_rows),
         "errors": errors,
         "warnings": warnings,

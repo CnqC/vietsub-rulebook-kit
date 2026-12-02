@@ -24,6 +24,7 @@ from vietsub_kit.inline_icons import (
 from vietsub_kit.mockup_zone import find_protected_mockup_zones, is_inside_mockup_zone
 from vietsub_kit.models import (
     BBoxPt,
+    GameContextProfile,
     GlossaryDoc,
     InlineIconRef,
     JobState,
@@ -1745,7 +1746,8 @@ def _assign_block_categories(
         return
 
     sizes = sorted(b["font_size_pt"] for b in page_blocks)
-    median_size = sizes[len(sizes) // 2] if sizes else 10.0
+    body_sizes = sorted(b["font_size_pt"] for b in page_blocks if len(b["text"].strip()) >= 25)
+    median_size = body_sizes[len(body_sizes) // 2] if body_sizes else (sizes[len(sizes) // 2] if sizes else 10.0)
 
     page_text_concat = " ".join(b["text"] for b in page_blocks[:12])
     has_appendix_context = (
@@ -1780,7 +1782,12 @@ def _assign_block_categories(
         is_large_heading = (
             (blk["font_size_pt"] >= median_size * 1.22 and (blk["is_bold"] or blk["font_size_pt"] >= 13.5))
             and len(txt) <= 95
-        ) or (txt.isupper() and blk["is_bold"] and 3 <= len(txt) <= 55 and bbox.y < 120.0)
+        ) or (
+            txt.isupper()
+            and blk["is_bold"]
+            and 3 <= len(txt) <= 55
+            and (bbox.y < 120.0 or blk["font_size_pt"] >= median_size * 1.12)
+        )
         if is_large_heading:
             blk["category"] = "HEADING"
             continue
@@ -2014,17 +2021,37 @@ def extract_pdf(
     finally:
         doc.close()
 
-    # Deduplicate strings into deterministic str_id (S0001..SNNNN) & classify Entity Guard auto-locks
+    # Track active section heading hierarchy across reading order and deduplicate strings (S0001..SNNNN)
     dedup_key_to_str_id: dict[tuple[str, bool], str] = {}
     unique_rows: list[dict[str, Any]] = []
     all_records: list[TextBlockRecord] = []
     per_page_counter: Counter[int] = Counter()
+    section_outline: list[str] = []
+    seen_sections: set[str] = set()
+    sample_intro_lines: list[str] = []
+    current_section = ""
 
     for page_num, blk in raw_page_records:
         per_page_counter[page_num] += 1
         block_id = f"P{page_num:02d}_B{per_page_counter[page_num]:03d}"
         src_text = blk["text"]
         category = blk["category"]
+
+        if category == "HEADING":
+            clean_heading = " ".join(_ICON_TOKEN_STRIP_RE.sub(" ", src_text).split()).strip(" .:;-")
+            if 2 <= len(clean_heading) <= 68:
+                current_section = clean_heading
+                folded_sec = clean_heading.casefold()
+                if folded_sec not in seen_sections:
+                    seen_sections.add(folded_sec)
+                    section_outline.append(clean_heading)
+        elif page_num <= 2 and category == "BODY" and len(sample_intro_lines) < 12:
+            clean_sample = " ".join(_ICON_TOKEN_STRIP_RE.sub(" ", src_text).split()).strip()
+            if len(clean_sample) >= 20:
+                sample_intro_lines.append(clean_sample[:240])
+
+        section_path = current_section
+        blk["section_path"] = section_path
 
         auto_locked, locked_val, _reason = classify_auto_locked_string(src_text, category, active_glossary)
         dedup_key = (src_text, auto_locked)
@@ -2036,6 +2063,7 @@ def extract_pdf(
                 {
                     "str_id": str_id,
                     "category": category,
+                    "section_path": section_path,
                     "auto_locked": auto_locked,
                     "locked_translation": locked_val,
                     "source_text": src_text,
@@ -2085,6 +2113,25 @@ def extract_pdf(
         encoding="utf-8",
     )
 
+    # 1.5 Write starter 02_Game_Context_Profile.json (preserve user-enriched profile if already present)
+    context_profile_path = ws_dir / "02_Game_Context_Profile.json"
+    if not context_profile_path.exists():
+        starter_profile = GameContextProfile(
+            game_title=game_title,
+            doc_type=doc_type,
+            theme_and_setting="",
+            player_role_and_goal="",
+            tone_style="Tự nhiên, chuẩn ngữ cảnh trò chơi; phân biệt vật phẩm in chữ gốc (COMPONENT_LABEL) với biểu tượng không chữ (CONTEXTUAL_VI).",
+            component_overview="",
+            section_outline=section_outline[:60],
+            sample_intro_lines=sample_intro_lines,
+            confirmed=False,
+        )
+        context_profile_path.write_text(
+            json.dumps(starter_profile.to_dict(), ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
     # 2. Write layout_boxes.json
     (ws_dir / "layout_boxes.json").write_text(
         json.dumps({"blocks": [r.to_dict() for r in all_records]}, ensure_ascii=False, indent=2),
@@ -2133,10 +2180,11 @@ def extract_pdf(
     for start in range(0, len(unlocked_rows), effective_batch_size):
         total_batches += 1
         chunk = unlocked_rows[start : start + effective_batch_size]
-        batch_lines = ["str_id\tcategory\tsource_text\n"]
+        batch_lines = ["str_id\tcategory\tsection_path\tsource_text\n"]
         for r in chunk:
+            sec = _escape_tsv_field(str(r.get("section_path", "")))
             batch_lines.append(
-                f"{r['str_id']}\t{r['category']}\t{_escape_tsv_field(r['source_text'])}\n"
+                f"{r['str_id']}\t{r['category']}\t{sec}\t{_escape_tsv_field(r['source_text'])}\n"
             )
         (batches_dir / f"batch_{total_batches:03d}.tsv").write_text(
             "".join(batch_lines),
@@ -2178,6 +2226,7 @@ def extract_pdf(
         "total_batches": total_batches,
         "inline_icons_count": sum(len(r.inline_icons) for r in all_records),
         "protected_mockup_zones_count": sum(len(p.protected_mockup_zones) for p in page_infos),
+        "context_profile_path": str(context_profile_path),
     }
 
 
@@ -2185,7 +2234,7 @@ extract_pdf_to_workspace = extract_pdf
 
 
 def merge_batch_tsv(ws_dir: Path, batch_vi_file: Path) -> int:
-    """Merge translated str_id<TAB>target_vi lines into translations_map.json and update JobState."""
+    """Merge translated str_id<TAB>target_vi lines (2-, 3-, or 4-col) into translations_map.json and update JobState."""
     ws_dir = Path(ws_dir).resolve()
     batch_vi_file = Path(batch_vi_file).resolve()
 
@@ -2206,7 +2255,9 @@ def merge_batch_tsv(ws_dir: Path, batch_vi_file: Path) -> int:
         str_id = parts[0].strip()
         if not str_id or str_id.lower() == "str_id":
             continue
-        if len(parts) >= 3 and parts[1].strip().upper() in KNOWN_CATEGORIES:
+        if len(parts) >= 4 and parts[1].strip().upper() in KNOWN_CATEGORIES:
+            raw_target = "\t".join(parts[3:])
+        elif len(parts) >= 3 and parts[1].strip().upper() in KNOWN_CATEGORIES:
             raw_target = "\t".join(parts[2:])
         else:
             raw_target = "\t".join(parts[1:])

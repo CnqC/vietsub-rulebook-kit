@@ -208,7 +208,13 @@ class PageInfo:
         }
 
 
-VALID_GLOSSARY_POLICIES = {"KEEP_ORIGINAL", "BILINGUAL_ANCHOR", "TRANSLATE_VI"}
+VALID_GLOSSARY_POLICIES = {
+    "KEEP_ORIGINAL",
+    "COMPONENT_LABEL",
+    "BILINGUAL_ANCHOR",
+    "CONTEXTUAL_VI",
+    "TRANSLATE_VI",
+}
 
 
 @dataclass
@@ -217,6 +223,8 @@ class GlossaryTerm:
     target_vi: str
     policy: str = "TRANSLATE_VI"
     category: str = "Mechanic"
+    component_type: str = ""
+    context_note: str = ""
 
     def __post_init__(self) -> None:
         if self.policy not in VALID_GLOSSARY_POLICIES:
@@ -230,7 +238,9 @@ class GlossaryTerm:
         policy_map = {
             "Preserve English": "KEEP_ORIGINAL",
             "KEEP_ORIGINAL": "KEEP_ORIGINAL",
+            "COMPONENT_LABEL": "COMPONENT_LABEL",
             "BILINGUAL_ANCHOR": "BILINGUAL_ANCHOR",
+            "CONTEXTUAL_VI": "CONTEXTUAL_VI",
             "Translate": "TRANSLATE_VI",
             "TRANSLATE_VI": "TRANSLATE_VI",
         }
@@ -240,15 +250,66 @@ class GlossaryTerm:
             target_vi=str(data.get("target_vi") or data.get("vietnamese_translation") or "").strip(),
             policy=norm_policy,
             category=str(data.get("category", "Mechanic")).strip(),
+            component_type=str(data.get("component_type", "") or "").strip(),
+            context_note=str(data.get("context_note", "") or "").strip(),
         )
 
     def to_dict(self) -> dict[str, str]:
-        return {
+        out = {
             "source_term": self.source_term,
             "target_vi": self.target_vi,
             "policy": self.policy,
             "category": self.category,
         }
+        if self.component_type:
+            out["component_type"] = self.component_type
+        if self.context_note:
+            out["context_note"] = self.context_note
+        return out
+
+
+@dataclass
+class GameContextProfile:
+    """Context profile describing the board game's setting, goal, tone, and Approach-A components."""
+
+    game_title: str
+    doc_type: str = "Rulebook"
+    theme_and_setting: str = ""
+    player_role_and_goal: str = ""
+    tone_style: str = ""
+    component_overview: str = ""
+    physical_printed_components: list[dict[str, str]] = field(default_factory=list)
+    icon_only_components: list[dict[str, str]] = field(default_factory=list)
+    section_outline: list[str] = field(default_factory=list)
+    sample_intro_lines: list[str] = field(default_factory=list)
+    confirmed: bool = False
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> GameContextProfile:
+        return cls(
+            game_title=str(data.get("game_title", "Unknown Game")).strip(),
+            doc_type=str(data.get("doc_type", "Rulebook")).strip(),
+            theme_and_setting=str(data.get("theme_and_setting", "")).strip(),
+            player_role_and_goal=str(data.get("player_role_and_goal", "")).strip(),
+            tone_style=str(data.get("tone_style", "")).strip(),
+            component_overview=str(data.get("component_overview", "")).strip(),
+            physical_printed_components=[
+                {str(k): str(v) for k, v in item.items()}
+                for item in data.get("physical_printed_components", [])
+                if isinstance(item, dict)
+            ],
+            icon_only_components=[
+                {str(k): str(v) for k, v in item.items()}
+                for item in data.get("icon_only_components", [])
+                if isinstance(item, dict)
+            ],
+            section_outline=[str(s) for s in data.get("section_outline", []) if str(s).strip()],
+            sample_intro_lines=[str(s) for s in data.get("sample_intro_lines", []) if str(s).strip()],
+            confirmed=bool(data.get("confirmed", False)),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
 
 
 @dataclass
