@@ -343,7 +343,11 @@ def cmd_verify_layout(args: argparse.Namespace) -> int:
     if args.pages:
         page_numbers = [int(x.strip()) for x in args.pages.split(",") if x.strip()]
 
-    report = verify_workspace_layout(ws_dir, page_numbers=page_numbers)
+    report = verify_workspace_layout(
+        ws_dir,
+        page_numbers=page_numbers,
+        force=bool(getattr(args, "force", False)),
+    )
     error_count = int(report.get("error_count", 0))
     warning_count = int(report.get("warning_count", 0))
     flagged = list(report.get("flagged_visual_pages", []))
@@ -366,6 +370,7 @@ def cmd_verify_layout(args: argparse.Namespace) -> int:
         "status": "PASS" if passed else "FAIL",
         "passed": passed,
         "strict": bool(args.strict),
+        "cache_hit": bool(report.get("cache_hit", False)),
         "workspace_dir": str(ws_dir),
         "checked_pages": report.get("checked_pages", []),
         "error_count": error_count,
@@ -640,6 +645,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_vlay.add_argument("--workspace", "-w", default=None)
     p_vlay.add_argument("--pages", default=None, help="Danh sách trang cần kiểm định, VD: 1,2,6")
     p_vlay.add_argument("--strict", action="store_true", help="Tính cả cảnh báo (warning/low-scale) là lỗi")
+    p_vlay.add_argument("--force", action="store_true", help="Bỏ qua cache render và quét lại toàn bộ trang")
 
     p_ren = sub.add_parser("render", help="Xóa chữ gốc, dàn chữ Tiếng Việt & lọc trang cần soi Vision QA")
     p_ren.add_argument("--workspace", "-w", default=None)

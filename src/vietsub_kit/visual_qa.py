@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import json
 import math
+import os
 import re
 from collections import Counter
 from pathlib import Path
@@ -20,6 +23,29 @@ from vietsub_kit.workspace import save_job_state
 TOC_DOT_RUN_RE = re.compile(r"(?:\.\s*){4,}|(?:\.\s*){3,}\s*\d+")
 TOC_TRAILING_PAGE_RE = re.compile(r"\d+(?:\s*[,–\-]\s*\d+)*\s*$")
 ICON_TOKEN_RE = re.compile(r"\[ICON_[A-Za-z0-9_.-]+\]")
+
+
+def compute_qa_cache_fingerprint(ws_dir: Path, page_numbers: list[int]) -> str:
+    """Compute a fast deterministic cache fingerprint for render -> verify-layout skip-if-fresh."""
+    ws_dir = Path(ws_dir)
+    h = hashlib.sha256()
+    h.update(json.dumps(sorted(set(int(p) for p in page_numbers))).encode("utf-8"))
+    for fname in ("localized_draft.pdf", "cleaned_base.pdf"):
+        fpath = ws_dir / fname
+        if fpath.exists():
+            st = fpath.stat()
+            h.update(f"|{fname}:{st.st_size}:{st.st_mtime_ns}".encode("utf-8"))
+        else:
+            h.update(f"|{fname}:missing".encode("utf-8"))
+    for fname in ("layout_boxes.json", "translations_map.json", "layout_overrides.json"):
+        fpath = ws_dir / fname
+        if fpath.exists():
+            data = fpath.read_bytes()
+            h.update(f"|{fname}:{len(data)}:".encode("utf-8"))
+            h.update(hashlib.sha256(data).digest())
+        else:
+            h.update(f"|{fname}:missing".encode("utf-8"))
+    return h.hexdigest()
 
 
 def has_vietnamese_diacritic(text: str) -> bool:
@@ -897,7 +923,11 @@ def audit_page_visual_layout(
             if not hit_inters:
                 continue
 
-            originally_overlapping = sb_i.intersects(sb_j, padding=-1.0)
+            orig_i = ent_i.get("orig_lines") or [sb_i]
+            orig_j = ent_j.get("orig_lines") or [sb_j]
+            originally_overlapping = any(
+                oi.intersects(oj, padding=-1.0) for oi in orig_i for oj in orig_j
+            )
             stayed_inside = sb_i.contains(rb_i, tolerance=2.5) and sb_j.contains(rb_j, tolerance=2.5)
             # Never blindly suppress collision when a large Vietnamese diacritic heading collides with line above!
             if originally_overlapping and stayed_inside and not is_large_vi_above_pair:
@@ -939,10 +969,213 @@ def audit_page_visual_layout(
     }
 
 
+def _audit_workspace_page_task(
+    input_pdf_str: str,
+    cleaned_pdf_str: str,
+    draft_pdf_str: str,
+    ws_dir: Path,
+    doc_idx: int,
+    pno: int,
+    total_loc_pages: int,
+    pinfo_opt: PageInfo | None,
+    page_blks: list[TextBlockRecord],
+    prev_page_rep: dict[str, Any],
+    translations_map: dict[str, str],
+    overrides_map: dict[str, dict[str, Any]],
+    write_artifacts: bool,
+) -> tuple[int, dict[str, Any], dict[str, Any]]:
+    """Thread-safe per-page visual QA worker owning isolated fitz.Document handles."""
+    orig_doc = fitz.open(input_pdf_str)
+    cleaned_doc = fitz.open(cleaned_pdf_str)
+    loc_doc = fitz.open(draft_pdf_str)
+    try:
+        if orig_doc.is_encrypted or orig_doc.needs_pass:
+            orig_doc.authenticate("")
+        loc_page = loc_doc[doc_idx]
+        cleaned_page = cleaned_doc[min(doc_idx, len(cleaned_doc) - 1)]
+        orig_idx = (pno - 1) if (len(orig_doc) >= pno and len(orig_doc) != total_loc_pages) else doc_idx
+        orig_page = orig_doc[min(orig_idx, len(orig_doc) - 1)]
+        return _audit_loaded_page(
+            orig_page=orig_page,
+            cleaned_page=cleaned_page,
+            loc_page=loc_page,
+            ws_dir=ws_dir,
+            pno=pno,
+            pinfo_opt=pinfo_opt,
+            page_blks=page_blks,
+            prev_page_rep=prev_page_rep,
+            translations_map=translations_map,
+            overrides_map=overrides_map,
+            write_artifacts=write_artifacts,
+        )
+    finally:
+        orig_doc.close()
+        cleaned_doc.close()
+        loc_doc.close()
+
+
+def _audit_loaded_page(
+    orig_page: fitz.Page,
+    cleaned_page: fitz.Page,
+    loc_page: fitz.Page,
+    ws_dir: Path,
+    pno: int,
+    pinfo_opt: PageInfo | None,
+    page_blks: list[TextBlockRecord],
+    prev_page_rep: dict[str, Any],
+    translations_map: dict[str, str],
+    overrides_map: dict[str, dict[str, Any]],
+    write_artifacts: bool,
+) -> tuple[int, dict[str, Any], dict[str, Any]]:
+    pinfo = pinfo_opt or PageInfo(
+        page_number=pno,
+        width_pt=float(loc_page.rect.width),
+        height_pt=float(loc_page.rect.height),
+    )
+    active_blks = [b for b in page_blks if not is_bbox_protected(b.bbox_pt, pinfo.protected_mockup_zones)]
+    prev_blocks_by_id = {
+        str(b["block_id"]): b for b in prev_page_rep.get("blocks", []) if "block_id" in b
+    }
+
+    block_reports: list[dict[str, Any]] = []
+    for blk in active_blks:
+        ov = overrides_map.get(blk.block_id, {})
+        custom_txt = ov.get("custom_text")
+        if custom_txt is not None:
+            if str(custom_txt).replace("\u200b", "").strip() == "":
+                continue
+            target_text = str(custom_txt)
+        elif blk.str_id in translations_map and str(translations_map[blk.str_id]).strip() != "":
+            target_text = str(translations_map[blk.str_id])
+        elif blk.auto_locked and blk.locked_translation.strip() != "":
+            target_text = blk.locked_translation
+        else:
+            target_text = blk.source_text
+        if not target_text.replace("\u200b", "").strip():
+            continue
+
+        prev_b = prev_blocks_by_id.get(blk.block_id)
+        if prev_b is not None:
+            rep = {
+                "block_id": blk.block_id,
+                "str_id": blk.str_id,
+                "font_key": prev_b.get("font_key", "sans_regular"),
+                "auto_scale": float(prev_b.get("auto_scale", 1.0)),
+                "effective_scale": float(prev_b.get("effective_scale", 1.0)),
+                "font_size_pt": float(prev_b.get("font_size_pt", blk.font_size_pt)),
+                "line_count": int(prev_b.get("line_count", 1)),
+                "overflow": bool(prev_b.get("overflow", False)),
+                "rendered_bbox": _bbox_from_any(prev_b["rendered_bbox"]),
+                "rendered_line_rects": [
+                    _bbox_from_any(r) for r in prev_b.get("rendered_line_rects", [])
+                ],
+                "source_bbox": blk.bbox_pt,
+                "target_text": target_text,
+            }
+        else:
+            rep = {
+                "block_id": blk.block_id,
+                "str_id": blk.str_id,
+                "font_key": "sans_regular",
+                "auto_scale": 1.0,
+                "effective_scale": 1.0,
+                "font_size_pt": blk.font_size_pt,
+                "line_count": max(1, len(target_text.splitlines())),
+                "overflow": False,
+                "rendered_bbox": blk.bbox_pt,
+                "rendered_line_rects": [],
+                "source_bbox": blk.bbox_pt,
+                "target_text": target_text,
+            }
+        block_reports.append(rep)
+
+    qa_out = audit_page_visual_layout(
+        orig_page=orig_page,
+        cleaned_page=cleaned_page,
+        loc_page=loc_page,
+        page_info=pinfo,
+        active_blocks=active_blks,
+        block_reports=block_reports,
+    )
+
+    collision_pairs = [
+        [iss["block_id"], iss["related_block_id"]]
+        for iss in qa_out["issues"]
+        if iss["code"] == "TEXT_BLOCK_COLLISION" and iss["block_id"] and iss["related_block_id"]
+    ]
+    collided_ids = {bid for pair in collision_pairs for bid in pair}
+
+    offending_rects: list[BBoxPt] = list(qa_out["offending_rects"])
+    min_scale = 1.0
+    any_overflow = False
+    any_low_scale = False
+    serialized_blocks: list[dict[str, Any]] = []
+    for rep in block_reports:
+        sc = float(rep["auto_scale"])
+        min_scale = min(min_scale, sc)
+        is_over = bool(rep["overflow"])
+        is_low = sc < 0.86
+        is_col = rep["block_id"] in collided_ids
+        if is_over:
+            any_overflow = True
+        if is_low:
+            any_low_scale = True
+        if is_over or is_low or is_col:
+            offending_rects.append(rep["rendered_bbox"])
+        serialized_blocks.append(
+            {
+                "block_id": rep["block_id"],
+                "str_id": rep["str_id"],
+                "font_key": rep["font_key"],
+                "auto_scale": rep["auto_scale"],
+                "effective_scale": rep["effective_scale"],
+                "font_size_pt": rep["font_size_pt"],
+                "line_count": rep["line_count"],
+                "overflow": is_over,
+                "collided": is_col,
+                "rendered_bbox": rep["rendered_bbox"].to_dict(),
+                "rendered_line_rects": [r.to_dict() for r in rep.get("rendered_line_rects", [])],
+            }
+        )
+
+    page_warnings = qa_out["warning_count"]
+    if any_low_scale:
+        page_warnings += sum(1 for b in serialized_blocks if float(b["auto_scale"]) < 0.86)
+    if any_overflow:
+        page_warnings += sum(1 for b in serialized_blocks if b["overflow"])
+
+    is_auto_pass = (not any_low_scale) and (not any_overflow) and (not qa_out["has_errors"])
+    comp_webp_str = ""
+    if is_auto_pass:
+        status_label = "AUTO_VISUAL_PASS"
+    else:
+        status_label = "FLAGGED_FOR_VISION_QA"
+        comp_path = ws_dir / "comparisons" / f"flagged_page_{pno:03d}.webp"
+        if write_artifacts:
+            save_flagged_comparison_webp(orig_page, loc_page, comp_path, offending_rects)
+        comp_webp_str = str(comp_path) if (write_artifacts or comp_path.exists()) else ""
+
+    page_payload = {
+        "page_number": pno,
+        "status": status_label,
+        "min_scale": round(min_scale, 3),
+        "overflow_count": sum(1 for b in serialized_blocks if b["overflow"]),
+        "collision_pairs": collision_pairs,
+        "error_count": qa_out["error_count"],
+        "warning_count": page_warnings,
+        "issue_counts_by_code": qa_out["issue_counts_by_code"],
+        "layout_issues": qa_out["issues"],
+        "comparison_webp": comp_webp_str,
+        "blocks": serialized_blocks,
+    }
+    return pno, page_payload, {"errors": qa_out["error_count"], "warnings": page_warnings, "counts": qa_out["issue_counts_by_code"]}
+
+
 def verify_workspace_layout(
     ws_dir: Path,
     page_numbers: list[int] | None = None,
     write_artifacts: bool = True,
+    force: bool = False,
 ) -> dict[str, Any]:
     """Audit rendered localized_draft.pdf against input_pdf and cleaned_base.pdf with 0-Token QA."""
     ws_dir = Path(ws_dir)
@@ -961,6 +1194,67 @@ def verify_workspace_layout(
     input_pdf = Path(state.input_pdf) if state.input_pdf else cleaned_pdf
     if not input_pdf.exists():
         input_pdf = cleaned_pdf
+
+    qa_report_path = ws_dir / "06_Visual_QA_Report.json"
+    existing_qa: dict[str, Any] = (
+        json.loads(qa_report_path.read_text(encoding="utf-8")) if qa_report_path.exists() else {}
+    )
+    existing_pages_by_no: dict[int, dict[str, Any]] = {
+        int(p["page_number"]): p for p in existing_qa.get("pages", []) if "page_number" in p
+    }
+
+    index_path = ws_dir / "cleaned_pages_index.json"
+    with fitz.open(draft_pdf) as probe_doc:
+        total_loc_pages = len(probe_doc)
+    if index_path.exists():
+        idx_data = json.loads(index_path.read_text(encoding="utf-8"))
+        doc_page_numbers = [int(p) for p in idx_data.get("page_numbers", [])]
+        if len(doc_page_numbers) != total_loc_pages:
+            doc_page_numbers = list(range(1, total_loc_pages + 1))
+    else:
+        doc_page_numbers = list(range(1, total_loc_pages + 1))
+
+    requested_set = set(page_numbers) if page_numbers is not None else None
+    target_pnos = [p for p in doc_page_numbers if requested_set is None or p in requested_set]
+
+    # Fast-path cache check: if render just audited the exact unmodified workspace, skip redundant rasterization!
+    all_doc_fp = compute_qa_cache_fingerprint(ws_dir, doc_page_numbers)
+    cached_fp = str(existing_qa.get("qa_cache_fingerprint") or "")
+    if (
+        not force
+        and cached_fp
+        and cached_fp == all_doc_fp
+        and target_pnos
+        and all(p in existing_pages_by_no for p in target_pnos)
+    ):
+        ordered_cached = [existing_pages_by_no[k] for k in sorted(existing_pages_by_no.keys())]
+        sub_pages = [existing_pages_by_no[p] for p in target_pnos]
+        agg_errors = sum(int(p.get("error_count", 0)) for p in sub_pages)
+        agg_warnings = sum(int(p.get("warning_count", 0)) for p in sub_pages)
+        agg_counts: Counter[str] = Counter()
+        for p in sub_pages:
+            for code, cnt in (p.get("issue_counts_by_code") or {}).items():
+                agg_counts[code] += int(cnt)
+        auto_pass_all = [p["page_number"] for p in ordered_cached if p.get("status") == "AUTO_VISUAL_PASS"]
+        flagged_sub = [p["page_number"] for p in sub_pages if p.get("status") != "AUTO_VISUAL_PASS"]
+        return {
+            "passed": agg_errors == 0,
+            "cache_hit": True,
+            "error_count": agg_errors,
+            "warning_count": agg_warnings,
+            "issue_counts_by_code": dict(sorted(agg_counts.items())),
+            "localized_pdf": str(draft_pdf),
+            "draft_pdf": str(draft_pdf),
+            "rendered_pages": [p["page_number"] for p in ordered_cached],
+            "checked_pages": list(target_pnos),
+            "auto_pass_pages": auto_pass_all,
+            "flagged_pages": flagged_sub,
+            "flagged_visual_pages": flagged_sub,
+            "total_blocks_rendered": sum(len(p.get("blocks", [])) for p in ordered_cached),
+            "pages": sub_pages if requested_set is not None else ordered_cached,
+            "qa_report_path": str(qa_report_path),
+            "qa_cache_fingerprint": all_doc_fp,
+        }
 
     analysis_path = ws_dir / "01_Page_Analysis.json"
     pages_info: dict[int, PageInfo] = {}
@@ -988,247 +1282,135 @@ def verify_workspace_layout(
         json.loads(overrides_path.read_text(encoding="utf-8")) if overrides_path.exists() else {}
     )
 
-    qa_report_path = ws_dir / "06_Visual_QA_Report.json"
-    existing_qa: dict[str, Any] = (
-        json.loads(qa_report_path.read_text(encoding="utf-8")) if qa_report_path.exists() else {}
-    )
-    existing_pages_by_no: dict[int, dict[str, Any]] = {
-        int(p["page_number"]): p for p in existing_qa.get("pages", []) if "page_number" in p
+    updated_pages_by_no: dict[int, dict[str, Any]] = dict(existing_pages_by_no)
+    checked_pages: list[int] = []
+    total_errors = 0
+    total_warnings = 0
+    total_issue_counts: Counter[str] = Counter()
+
+    target_pairs = [
+        (doc_idx, pno)
+        for doc_idx, pno in enumerate(doc_page_numbers)
+        if requested_set is None or pno in requested_set
+    ]
+
+    if len(target_pairs) >= 4:
+        max_workers = min(4, max(2, os.cpu_count() or 2), len(target_pairs))
+        res_by_pno: dict[int, tuple[dict[str, Any], dict[str, Any]]] = {}
+        with ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futures = [
+                pool.submit(
+                    _audit_workspace_page_task,
+                    str(input_pdf),
+                    str(cleaned_pdf),
+                    str(draft_pdf),
+                    ws_dir,
+                    doc_idx,
+                    pno,
+                    total_loc_pages,
+                    pages_info.get(pno),
+                    blocks_by_page.get(pno, []),
+                    existing_pages_by_no.get(pno, {}),
+                    translations_map,
+                    overrides_map,
+                    write_artifacts,
+                )
+                for doc_idx, pno in target_pairs
+            ]
+            for fut in futures:
+                res_pno, page_payload, tally = fut.result()
+                res_by_pno[res_pno] = (page_payload, tally)
+        for _doc_idx, pno in target_pairs:
+            page_payload, tally = res_by_pno[pno]
+            updated_pages_by_no[pno] = page_payload
+            checked_pages.append(pno)
+            total_errors += tally["errors"]
+            total_warnings += tally["warnings"]
+            total_issue_counts.update(tally["counts"])
+    else:
+        orig_doc = fitz.open(input_pdf)
+        cleaned_doc = fitz.open(cleaned_pdf)
+        loc_doc = fitz.open(draft_pdf)
+        try:
+            if orig_doc.is_encrypted or orig_doc.needs_pass:
+                orig_doc.authenticate("")
+            for doc_idx, pno in target_pairs:
+                loc_page = loc_doc[doc_idx]
+                cleaned_page = cleaned_doc[min(doc_idx, len(cleaned_doc) - 1)]
+                orig_idx = (pno - 1) if (len(orig_doc) >= pno and len(orig_doc) != total_loc_pages) else doc_idx
+                orig_page = orig_doc[min(orig_idx, len(orig_doc) - 1)]
+                _, page_payload, tally = _audit_loaded_page(
+                    orig_page=orig_page,
+                    cleaned_page=cleaned_page,
+                    loc_page=loc_page,
+                    ws_dir=ws_dir,
+                    pno=pno,
+                    pinfo_opt=pages_info.get(pno),
+                    page_blks=blocks_by_page.get(pno, []),
+                    prev_page_rep=existing_pages_by_no.get(pno, {}),
+                    translations_map=translations_map,
+                    overrides_map=overrides_map,
+                    write_artifacts=write_artifacts,
+                )
+                updated_pages_by_no[pno] = page_payload
+                checked_pages.append(pno)
+                total_errors += tally["errors"]
+                total_warnings += tally["warnings"]
+                total_issue_counts.update(tally["counts"])
+        finally:
+            orig_doc.close()
+            cleaned_doc.close()
+            loc_doc.close()
+
+    ordered_pages = [updated_pages_by_no[k] for k in sorted(updated_pages_by_no.keys())]
+    auto_pass_pages = [p["page_number"] for p in ordered_pages if p.get("status") == "AUTO_VISUAL_PASS"]
+    flagged_pages = [p["page_number"] for p in ordered_pages if p.get("status") != "AUTO_VISUAL_PASS"]
+
+    agg_errors = sum(int(p.get("error_count", 0)) for p in ordered_pages) if requested_set is None else total_errors
+    agg_warnings = sum(int(p.get("warning_count", 0)) for p in ordered_pages) if requested_set is None else total_warnings
+    agg_counts: Counter[str] = Counter()
+    for p in ordered_pages:
+        if requested_set is not None and p["page_number"] not in requested_set:
+            continue
+        for code, cnt in (p.get("issue_counts_by_code") or {}).items():
+            agg_counts[code] += int(cnt)
+
+    checked_flagged = [
+        p["page_number"]
+        for p in ordered_pages
+        if (requested_set is None or p["page_number"] in requested_set) and p.get("status") != "AUTO_VISUAL_PASS"
+    ]
+    passed = agg_errors == 0
+
+    report: dict[str, Any] = {
+        "passed": passed,
+        "cache_hit": False,
+        "error_count": agg_errors,
+        "warning_count": agg_warnings,
+        "issue_counts_by_code": dict(sorted(agg_counts.items())),
+        "localized_pdf": str(draft_pdf),
+        "draft_pdf": str(draft_pdf),
+        "rendered_pages": [p["page_number"] for p in ordered_pages],
+        "checked_pages": checked_pages,
+        "auto_pass_pages": auto_pass_pages,
+        "flagged_pages": checked_flagged if requested_set is not None else flagged_pages,
+        "flagged_visual_pages": checked_flagged if requested_set is not None else flagged_pages,
+        "total_blocks_rendered": sum(len(p.get("blocks", [])) for p in ordered_pages),
+        "pages": ordered_pages if requested_set is None else [updated_pages_by_no[p] for p in checked_pages],
+        "qa_report_path": str(qa_report_path),
+        "qa_cache_fingerprint": all_doc_fp,
     }
 
-    index_path = ws_dir / "cleaned_pages_index.json"
-    orig_doc = fitz.open(input_pdf)
-    cleaned_doc = fitz.open(cleaned_pdf)
-    loc_doc = fitz.open(draft_pdf)
-    try:
-        if orig_doc.is_encrypted or orig_doc.needs_pass:
-            orig_doc.authenticate("")
+    if write_artifacts:
+        full_report_to_save = dict(report)
+        full_report_to_save["pages"] = ordered_pages
+        full_report_to_save["flagged_pages"] = flagged_pages
+        full_report_to_save["flagged_visual_pages"] = flagged_pages
+        qa_report_path.write_text(
+            json.dumps(full_report_to_save, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        state.flagged_visual_pages = sorted(flagged_pages)
+        save_job_state(ws_dir, state)
 
-        if index_path.exists():
-            idx_data = json.loads(index_path.read_text(encoding="utf-8"))
-            doc_page_numbers = [int(p) for p in idx_data.get("page_numbers", [])]
-            if len(doc_page_numbers) != len(loc_doc):
-                doc_page_numbers = list(range(1, len(loc_doc) + 1))
-        else:
-            doc_page_numbers = list(range(1, len(loc_doc) + 1))
-
-        requested_set = set(page_numbers) if page_numbers is not None else None
-        updated_pages_by_no: dict[int, dict[str, Any]] = dict(existing_pages_by_no)
-
-        checked_pages: list[int] = []
-        total_errors = 0
-        total_warnings = 0
-        total_issue_counts: Counter[str] = Counter()
-
-        for doc_idx, pno in enumerate(doc_page_numbers):
-            if requested_set is not None and pno not in requested_set:
-                continue
-
-            loc_page = loc_doc[doc_idx]
-            cleaned_page = cleaned_doc[min(doc_idx, len(cleaned_doc) - 1)]
-            orig_idx = (pno - 1) if (len(orig_doc) >= pno and len(orig_doc) != len(loc_doc)) else doc_idx
-            orig_page = orig_doc[min(orig_idx, len(orig_doc) - 1)]
-
-            pinfo = pages_info.get(
-                pno,
-                PageInfo(
-                    page_number=pno,
-                    width_pt=float(loc_page.rect.width),
-                    height_pt=float(loc_page.rect.height),
-                ),
-            )
-            page_blks = blocks_by_page.get(pno, [])
-            active_blks = [b for b in page_blks if not is_bbox_protected(b.bbox_pt, pinfo.protected_mockup_zones)]
-
-            prev_page_rep = existing_pages_by_no.get(pno, {})
-            prev_blocks_by_id = {
-                str(b["block_id"]): b for b in prev_page_rep.get("blocks", []) if "block_id" in b
-            }
-
-            block_reports: list[dict[str, Any]] = []
-            for blk in active_blks:
-                ov = overrides_map.get(blk.block_id, {})
-                custom_txt = ov.get("custom_text")
-                if custom_txt is not None:
-                    if str(custom_txt).replace("\u200b", "").strip() == "":
-                        continue
-                    target_text = str(custom_txt)
-                elif blk.str_id in translations_map and str(translations_map[blk.str_id]).strip() != "":
-                    target_text = str(translations_map[blk.str_id])
-                elif blk.auto_locked and blk.locked_translation.strip() != "":
-                    target_text = blk.locked_translation
-                else:
-                    target_text = blk.source_text
-                if not target_text.replace("\u200b", "").strip():
-                    continue
-
-                prev_b = prev_blocks_by_id.get(blk.block_id)
-                if prev_b is not None:
-                    rep = {
-                        "block_id": blk.block_id,
-                        "str_id": blk.str_id,
-                        "font_key": prev_b.get("font_key", "sans_regular"),
-                        "auto_scale": float(prev_b.get("auto_scale", 1.0)),
-                        "effective_scale": float(prev_b.get("effective_scale", 1.0)),
-                        "font_size_pt": float(prev_b.get("font_size_pt", blk.font_size_pt)),
-                        "line_count": int(prev_b.get("line_count", 1)),
-                        "overflow": bool(prev_b.get("overflow", False)),
-                        "rendered_bbox": _bbox_from_any(prev_b["rendered_bbox"]),
-                        "rendered_line_rects": [
-                            _bbox_from_any(r) for r in prev_b.get("rendered_line_rects", [])
-                        ],
-                        "source_bbox": blk.bbox_pt,
-                        "target_text": target_text,
-                    }
-                else:
-                    rep = {
-                        "block_id": blk.block_id,
-                        "str_id": blk.str_id,
-                        "font_key": "sans_regular",
-                        "auto_scale": 1.0,
-                        "effective_scale": 1.0,
-                        "font_size_pt": blk.font_size_pt,
-                        "line_count": max(1, len(target_text.splitlines())),
-                        "overflow": False,
-                        "rendered_bbox": blk.bbox_pt,
-                        "rendered_line_rects": [],
-                        "source_bbox": blk.bbox_pt,
-                        "target_text": target_text,
-                    }
-                block_reports.append(rep)
-
-            qa_out = audit_page_visual_layout(
-                orig_page=orig_page,
-                cleaned_page=cleaned_page,
-                loc_page=loc_page,
-                page_info=pinfo,
-                active_blocks=active_blks,
-                block_reports=block_reports,
-            )
-
-            collision_pairs = [
-                [iss["block_id"], iss["related_block_id"]]
-                for iss in qa_out["issues"]
-                if iss["code"] == "TEXT_BLOCK_COLLISION" and iss["block_id"] and iss["related_block_id"]
-            ]
-            collided_ids = {bid for pair in collision_pairs for bid in pair}
-
-            offending_rects: list[BBoxPt] = list(qa_out["offending_rects"])
-            min_scale = 1.0
-            any_overflow = False
-            any_low_scale = False
-            serialized_blocks: list[dict[str, Any]] = []
-            for rep in block_reports:
-                sc = float(rep["auto_scale"])
-                min_scale = min(min_scale, sc)
-                is_over = bool(rep["overflow"])
-                is_low = sc < 0.86
-                is_col = rep["block_id"] in collided_ids
-                if is_over:
-                    any_overflow = True
-                if is_low:
-                    any_low_scale = True
-                if is_over or is_low or is_col:
-                    offending_rects.append(rep["rendered_bbox"])
-                serialized_blocks.append(
-                    {
-                        "block_id": rep["block_id"],
-                        "str_id": rep["str_id"],
-                        "font_key": rep["font_key"],
-                        "auto_scale": rep["auto_scale"],
-                        "effective_scale": rep["effective_scale"],
-                        "font_size_pt": rep["font_size_pt"],
-                        "line_count": rep["line_count"],
-                        "overflow": is_over,
-                        "collided": is_col,
-                        "rendered_bbox": rep["rendered_bbox"].to_dict(),
-                        "rendered_line_rects": [r.to_dict() for r in rep.get("rendered_line_rects", [])],
-                    }
-                )
-
-            page_warnings = qa_out["warning_count"]
-            if any_low_scale:
-                page_warnings += sum(1 for b in serialized_blocks if float(b["auto_scale"]) < 0.86)
-            if any_overflow:
-                page_warnings += sum(1 for b in serialized_blocks if b["overflow"])
-
-            is_auto_pass = (not any_low_scale) and (not any_overflow) and (not qa_out["has_errors"])
-            comp_webp_str = ""
-            if is_auto_pass:
-                status_label = "AUTO_VISUAL_PASS"
-            else:
-                status_label = "FLAGGED_FOR_VISION_QA"
-                comp_path = ws_dir / "comparisons" / f"flagged_page_{pno:03d}.webp"
-                if write_artifacts:
-                    save_flagged_comparison_webp(orig_page, loc_page, comp_path, offending_rects)
-                comp_webp_str = str(comp_path) if (write_artifacts or comp_path.exists()) else ""
-
-            updated_pages_by_no[pno] = {
-                "page_number": pno,
-                "status": status_label,
-                "min_scale": round(min_scale, 3),
-                "overflow_count": sum(1 for b in serialized_blocks if b["overflow"]),
-                "collision_pairs": collision_pairs,
-                "error_count": qa_out["error_count"],
-                "warning_count": page_warnings,
-                "issue_counts_by_code": qa_out["issue_counts_by_code"],
-                "layout_issues": qa_out["issues"],
-                "comparison_webp": comp_webp_str,
-                "blocks": serialized_blocks,
-            }
-            checked_pages.append(pno)
-            total_errors += qa_out["error_count"]
-            total_warnings += page_warnings
-            total_issue_counts.update(qa_out["issue_counts_by_code"])
-
-        ordered_pages = [updated_pages_by_no[k] for k in sorted(updated_pages_by_no.keys())]
-        auto_pass_pages = [p["page_number"] for p in ordered_pages if p.get("status") == "AUTO_VISUAL_PASS"]
-        flagged_pages = [p["page_number"] for p in ordered_pages if p.get("status") != "AUTO_VISUAL_PASS"]
-
-        # Aggregate counts across checked pages (for subset) or full report
-        agg_errors = sum(int(p.get("error_count", 0)) for p in ordered_pages) if requested_set is None else total_errors
-        agg_warnings = sum(int(p.get("warning_count", 0)) for p in ordered_pages) if requested_set is None else total_warnings
-        agg_counts: Counter[str] = Counter()
-        for p in ordered_pages:
-            if requested_set is not None and p["page_number"] not in requested_set:
-                continue
-            for code, cnt in (p.get("issue_counts_by_code") or {}).items():
-                agg_counts[code] += int(cnt)
-
-        checked_flagged = [p["page_number"] for p in ordered_pages if (requested_set is None or p["page_number"] in requested_set) and p.get("status") != "AUTO_VISUAL_PASS"]
-        passed = agg_errors == 0
-
-        report: dict[str, Any] = {
-            "passed": passed,
-            "error_count": agg_errors,
-            "warning_count": agg_warnings,
-            "issue_counts_by_code": dict(sorted(agg_counts.items())),
-            "localized_pdf": str(draft_pdf),
-            "draft_pdf": str(draft_pdf),
-            "rendered_pages": [p["page_number"] for p in ordered_pages],
-            "checked_pages": checked_pages,
-            "auto_pass_pages": auto_pass_pages,
-            "flagged_pages": checked_flagged if requested_set is not None else flagged_pages,
-            "flagged_visual_pages": checked_flagged if requested_set is not None else flagged_pages,
-            "total_blocks_rendered": sum(len(p.get("blocks", [])) for p in ordered_pages),
-            "pages": ordered_pages if requested_set is None else [updated_pages_by_no[p] for p in checked_pages],
-            "qa_report_path": str(qa_report_path),
-        }
-
-        if write_artifacts:
-            full_report_to_save = dict(report)
-            full_report_to_save["pages"] = ordered_pages
-            full_report_to_save["flagged_pages"] = flagged_pages
-            full_report_to_save["flagged_visual_pages"] = flagged_pages
-            qa_report_path.write_text(
-                json.dumps(full_report_to_save, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
-            state.flagged_visual_pages = sorted(flagged_pages)
-            save_job_state(ws_dir, state)
-
-        return report
-    finally:
-        orig_doc.close()
-        cleaned_doc.close()
-        loc_doc.close()
+    return report

@@ -17,6 +17,7 @@ from PIL import Image
 from vietsub_kit.models import BBoxPt, InlineIconRef, JobState, PageInfo, TextBlockRecord
 from vietsub_kit.visual_qa import (
     audit_page_visual_layout,
+    compute_qa_cache_fingerprint,
     has_vietnamese_diacritic,
     is_bbox_protected,
     save_flagged_comparison_webp,
@@ -1362,6 +1363,7 @@ def _render_single_block(
         "rendered_bbox": rendered_bbox,
         "rendered_line_rects": rendered_line_rects,
         "source_bbox": block.bbox_pt,
+        "orig_line_rects": list(block.orig_line_rects),
         "target_text": target_text,
     }
 
@@ -1372,12 +1374,14 @@ def _detect_block_collisions(block_reports: list[dict[str, Any]]) -> list[tuple[
     for i in range(n):
         rb_i: BBoxPt = block_reports[i]["rendered_bbox"]
         sb_i: BBoxPt = block_reports[i]["source_bbox"]
+        orig_i: list[BBoxPt] = block_reports[i].get("orig_line_rects") or [sb_i]
         lines_i: list[BBoxPt] = block_reports[i].get("rendered_line_rects") or [rb_i]
         fs_i = float(block_reports[i].get("font_size_pt", 10.0))
         vi_i = has_vietnamese_diacritic(str(block_reports[i].get("target_text", "")))
         for j in range(i + 1, n):
             rb_j: BBoxPt = block_reports[j]["rendered_bbox"]
             sb_j: BBoxPt = block_reports[j]["source_bbox"]
+            orig_j: list[BBoxPt] = block_reports[j].get("orig_line_rects") or [sb_j]
             lines_j: list[BBoxPt] = block_reports[j].get("rendered_line_rects") or [rb_j]
             fs_j = float(block_reports[j].get("font_size_pt", 10.0))
             vi_j = has_vietnamese_diacritic(str(block_reports[j].get("target_text", "")))
@@ -1407,7 +1411,9 @@ def _detect_block_collisions(block_reports: list[dict[str, Any]]) -> list[tuple[
                     break
 
             if hit:
-                originally_overlapping = sb_i.intersects(sb_j, padding=-1.0)
+                originally_overlapping = any(
+                    oi.intersects(oj, padding=-1.0) for oi in orig_i for oj in orig_j
+                )
                 stayed_inside = sb_i.contains(rb_i, tolerance=2.5) and sb_j.contains(rb_j, tolerance=2.5)
                 if not (originally_overlapping and stayed_inside and not is_large_vi_above):
                     collisions.append((block_reports[i]["block_id"], block_reports[j]["block_id"]))
@@ -1795,6 +1801,9 @@ def render_localized_pages(
             int(p["page_number"]) for p in merged_page_reports if p.get("status") != "AUTO_VISUAL_PASS"
         )
 
+        all_report_pnos = [int(p["page_number"]) for p in merged_page_reports]
+        qa_cache_fp = compute_qa_cache_fingerprint(ws_dir, all_report_pnos)
+
         qa_report = {
             "passed": total_error_count == 0,
             "error_count": total_error_count,
@@ -1808,6 +1817,7 @@ def render_localized_pages(
             "flagged_visual_pages": all_flagged if preserve_unrequested else flagged_pages,
             "total_blocks_rendered": total_blocks_rendered,
             "pages": merged_page_reports,
+            "qa_cache_fingerprint": qa_cache_fp,
         }
         qa_report_path.write_text(json.dumps(qa_report, ensure_ascii=False, indent=2), encoding="utf-8")
         qa_report["qa_report_path"] = str(qa_report_path)

@@ -4,6 +4,8 @@ import json
 import math
 import re
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+import os
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +40,10 @@ import threading
 
 _OPTICAL_FONT_TLS = threading.local()
 _ICON_TOKEN_STRIP_RE = re.compile(r"\[ICON_[A-Za-z0-9_.-]+\]")
+DECORATIVE_DINGBAT_FONT_RE = re.compile(
+    r"(whirligig|wingdings|zapfdingbats|webdings|ornament|fleuron|dingbat|pictograph)",
+    re.IGNORECASE,
+)
 
 
 def _get_optical_ref_fonts() -> dict[str, fitz.Font]:
@@ -1194,6 +1200,8 @@ def _extract_page_logical_blocks(
         for ln in blk.get("lines", []):
             kept_spans: list[dict[str, Any]] = []
             for sp in ln.get("spans", []):
+                if DECORATIVE_DINGBAT_FONT_RE.search(str(sp.get("font", ""))):
+                    continue
                 sb = sp.get("bbox")
                 if not sb or len(sb) != 4:
                     continue
@@ -1866,6 +1874,118 @@ def _write_glossary_candidates(records: list[TextBlockRecord], out_tsv: Path) ->
     out_tsv.write_text("".join(lines), encoding="utf-8")
 
 
+def _extract_single_page_from_page(
+    page: fitz.Page,
+    page_num: int,
+    assets_dir: Path,
+    doc_type: str,
+    pdf_stem: str,
+    active_glossary: GlossaryDoc | None,
+) -> tuple[PageInfo, list[dict[str, Any]]]:
+    width_pt = float(page.rect.width)
+    height_pt = float(page.rect.height)
+    rotation = int(page.rotation)
+    is_spread = width_pt > height_pt * 1.15
+
+    raw_dict = page.get_text("rawdict")
+    t_blocks = _normalize_rawdict_blocks(raw_dict)
+    image_rects, drawing_rects = _collect_image_and_drawing_rects(page)
+    page_kind = _classify_page_kind(page, t_blocks, image_rects)
+    mockup_zones = find_protected_mockup_zones(page, t_blocks, image_rects, drawing_rects)
+
+    # Render 144-DPI RGB snapshot once per page for occlusion filtering & dark-background stroke halo sampling
+    page_rgb_scale = 2.0
+    pix = page.get_pixmap(matrix=fitz.Matrix(page_rgb_scale, page_rgb_scale), alpha=False)
+    page_rgb = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3)
+
+    graphic_obstacles, border_segments = _collect_graphic_obstacles_and_borders(
+        page=page,
+        t_blocks=t_blocks,
+        mockup_zones=mockup_zones,
+        page_rgb=page_rgb,
+        page_rgb_scale=page_rgb_scale,
+    )
+
+    logical_blocks = _extract_page_logical_blocks(
+        page=page,
+        page_num=page_num,
+        text_blocks=t_blocks,
+        mockup_zones=mockup_zones,
+        assets_dir=assets_dir,
+        page_rgb=page_rgb,
+        image_rects=image_rects,
+        graphic_obstacles=graphic_obstacles,
+        page_rgb_scale=page_rgb_scale,
+    )
+
+    if not logical_blocks and page_kind == "SCAN":
+        logical_blocks = _try_ocr_scan_page(
+            page,
+            page_num,
+            mockup_zones,
+            page_rgb,
+            page_rgb_scale=page_rgb_scale,
+        )
+
+    # Exclude small icons that were extracted as reflowable inline icons from static graphic_obstacles
+    inline_icon_boxes = [
+        ic.orig_bbox_pt for blk in logical_blocks for ic in blk.get("inline_icons", [])
+    ]
+    if inline_icon_boxes:
+        graphic_obstacles = [
+            obs
+            for obs in graphic_obstacles
+            if obs.area() >= 700.0
+            or not any(obs.intersects(icb, padding=1.0) for icb in inline_icon_boxes)
+        ]
+
+    pinfo = PageInfo(
+        page_number=page_num,
+        width_pt=round(width_pt, 2),
+        height_pt=round(height_pt, 2),
+        rotation=rotation,
+        page_kind=page_kind,
+        is_spread=is_spread,
+        protected_mockup_zones=mockup_zones,
+        graphic_obstacles=graphic_obstacles,
+        border_segments=border_segments,
+    )
+    _assign_block_categories(
+        page_blocks=logical_blocks,
+        page_width=width_pt,
+        doc_type=doc_type,
+        pdf_stem=pdf_stem,
+        glossary=active_glossary,
+    )
+    return pinfo, logical_blocks
+
+
+def _extract_single_page_worker(
+    input_pdf_str: str,
+    page_idx: int,
+    assets_dir: Path,
+    doc_type: str,
+    pdf_stem: str,
+    active_glossary: GlossaryDoc | None,
+) -> tuple[int, PageInfo, list[dict[str, Any]]]:
+    """Thread-safe extraction worker opening its own isolated fitz.Document handle."""
+    wdoc = fitz.open(input_pdf_str)
+    try:
+        if wdoc.is_encrypted or wdoc.needs_pass:
+            wdoc.authenticate("")
+        pinfo, blocks = _extract_single_page_from_page(
+            page=wdoc[page_idx],
+            page_num=page_idx + 1,
+            assets_dir=assets_dir,
+            doc_type=doc_type,
+            pdf_stem=pdf_stem,
+            active_glossary=active_glossary,
+        )
+        return page_idx, pinfo, blocks
+    finally:
+        wdoc.close()
+
+
 def extract_pdf(
     input_pdf: Path,
     ws_dir: Path,
@@ -1934,90 +2054,45 @@ def extract_pdf(
         page_infos: list[PageInfo] = []
         raw_page_records: list[tuple[int, dict[str, Any]]] = []
 
-        for page_idx in range(processed_pages):
-            page = doc[page_idx]
-            page_num = page_idx + 1
-            width_pt = float(page.rect.width)
-            height_pt = float(page.rect.height)
-            rotation = int(page.rotation)
-            is_spread = width_pt > height_pt * 1.15
-
-            raw_dict = page.get_text("rawdict")
-            t_blocks = _normalize_rawdict_blocks(raw_dict)
-            image_rects, drawing_rects = _collect_image_and_drawing_rects(page)
-            page_kind = _classify_page_kind(page, t_blocks, image_rects)
-            mockup_zones = find_protected_mockup_zones(page, t_blocks, image_rects, drawing_rects)
-
-            # Render 144-DPI RGB snapshot once per page for occlusion filtering & dark-background stroke halo sampling
-            page_rgb_scale = 2.0
-            pix = page.get_pixmap(matrix=fitz.Matrix(page_rgb_scale, page_rgb_scale), alpha=False)
-            page_rgb = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3)
-
-            graphic_obstacles, border_segments = _collect_graphic_obstacles_and_borders(
-                page=page,
-                t_blocks=t_blocks,
-                mockup_zones=mockup_zones,
-                page_rgb=page_rgb,
-                page_rgb_scale=page_rgb_scale,
-            )
-
-            logical_blocks = _extract_page_logical_blocks(
-                page=page,
-                page_num=page_num,
-                text_blocks=t_blocks,
-                mockup_zones=mockup_zones,
-                assets_dir=assets_dir,
-                page_rgb=page_rgb,
-                image_rects=image_rects,
-                graphic_obstacles=graphic_obstacles,
-                page_rgb_scale=page_rgb_scale,
-            )
-
-            if not logical_blocks and page_kind == "SCAN":
-                logical_blocks = _try_ocr_scan_page(
-                    page,
-                    page_num,
-                    mockup_zones,
-                    page_rgb,
-                    page_rgb_scale=page_rgb_scale,
-                )
-
-            # Exclude small icons that were extracted as reflowable inline icons from static graphic_obstacles
-            inline_icon_boxes = [
-                ic.orig_bbox_pt for blk in logical_blocks for ic in blk.get("inline_icons", [])
-            ]
-            if inline_icon_boxes:
-                graphic_obstacles = [
-                    obs
-                    for obs in graphic_obstacles
-                    if obs.area() >= 700.0
-                    or not any(obs.intersects(icb, padding=1.0) for icb in inline_icon_boxes)
+        if processed_pages >= 6:
+            # Close main handle before parallel per-worker extraction to avoid unnecessary memory duplication
+            max_workers = min(4, max(2, os.cpu_count() or 2), processed_pages)
+            input_str = str(input_pdf)
+            by_idx: dict[int, tuple[PageInfo, list[dict[str, Any]]]] = {}
+            with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                futures = [
+                    pool.submit(
+                        _extract_single_page_worker,
+                        input_str,
+                        page_idx,
+                        assets_dir,
+                        doc_type,
+                        input_pdf.stem,
+                        active_glossary,
+                    )
+                    for page_idx in range(processed_pages)
                 ]
-
-            page_infos.append(
-                PageInfo(
-                    page_number=page_num,
-                    width_pt=round(width_pt, 2),
-                    height_pt=round(height_pt, 2),
-                    rotation=rotation,
-                    page_kind=page_kind,
-                    is_spread=is_spread,
-                    protected_mockup_zones=mockup_zones,
-                    graphic_obstacles=graphic_obstacles,
-                    border_segments=border_segments,
+                for fut in futures:
+                    idx_res, pinfo_res, blocks_res = fut.result()
+                    by_idx[idx_res] = (pinfo_res, blocks_res)
+            for page_idx in range(processed_pages):
+                pinfo_res, blocks_res = by_idx[page_idx]
+                page_infos.append(pinfo_res)
+                for blk in blocks_res:
+                    raw_page_records.append((page_idx + 1, blk))
+        else:
+            for page_idx in range(processed_pages):
+                pinfo_res, blocks_res = _extract_single_page_from_page(
+                    page=doc[page_idx],
+                    page_num=page_idx + 1,
+                    assets_dir=assets_dir,
+                    doc_type=doc_type,
+                    pdf_stem=input_pdf.stem,
+                    active_glossary=active_glossary,
                 )
-            )
-
-            _assign_block_categories(
-                page_blocks=logical_blocks,
-                page_width=width_pt,
-                doc_type=doc_type,
-                pdf_stem=input_pdf.stem,
-                glossary=active_glossary,
-            )
-
-            for blk in logical_blocks:
-                raw_page_records.append((page_num, blk))
+                page_infos.append(pinfo_res)
+                for blk in blocks_res:
+                    raw_page_records.append((page_idx + 1, blk))
     finally:
         doc.close()
 

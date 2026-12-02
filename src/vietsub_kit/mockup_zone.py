@@ -254,10 +254,11 @@ def find_protected_mockup_zones(
             continue
 
         # Protect raster mockup if:
-        # (a) pure illustration / no large text inside, OR
+        # (a) pure SCAN page (no PDF vector spans anywhere on page -> preserve card artwork from OCR/inpaint), OR
         # (b) contains miniature card/location text (<=8.55pt) with no body prose, OR
-        # (c) board/card diagram containing >=2 numeric stat/callout badges with no body prose
-        if not large_inside:
+        # (c) board/card diagram containing >=2 numeric stat/callout badges with no body prose.
+        # Pure 0-text illustrations on VECTOR/HYBRID pages belong in graphic_obstacles (never blocking prose redaction!).
+        if not all_spans:
             detected.append(img_box)
         elif len(small_inside) >= 1:
             detected.append(img_box)

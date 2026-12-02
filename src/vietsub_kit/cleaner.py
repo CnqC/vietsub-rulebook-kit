@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import io
 import json
+import os
 from pathlib import Path
 
 import cv2
@@ -146,9 +148,26 @@ def _build_stroke_mask(
     diff = np.linalg.norm(roi_rgb.astype(np.float32) - ring_median_rgb.reshape(1, 1, 3), axis=2)
 
     if is_icon:
-        icon_mask = (diff > 12.0).astype(np.uint8) * 255
-        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
-        return cv2.dilate(icon_mask, kernel, iterations=2)
+        # Full-footprint mask for solid or hollow badges/icons (16-26pt) so 0 ghost pixels remain
+        rh, rw = roi_rgb.shape[:2]
+        icon_mask = (diff > 10.0).astype(np.uint8) * 255
+        if int(np.count_nonzero(icon_mask)) > 0:
+            # Close interior holes (e.g., paper-colored centers inside circular badges) and dilate cleanly
+            close_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
+            closed = cv2.morphologyEx(icon_mask, cv2.MORPH_CLOSE, close_k)
+            contours, _ = cv2.findContours(closed, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            filled = np.zeros((rh, rw), dtype=np.uint8)
+            cv2.drawContours(filled, contours, -1, 255, thickness=cv2.FILLED)
+            dil_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+            return cv2.dilate(filled, dil_k, iterations=1)
+        # Fallback: erase full interior icon bbox cleanly (leaving 1px outer ring)
+        full_box = np.full((rh, rw), 255, dtype=np.uint8)
+        if rh > 2 and rw > 2:
+            full_box[0, :] = 0
+            full_box[-1, :] = 0
+            full_box[:, 0] = 0
+            full_box[:, -1] = 0
+        return full_box
 
     gray = cv2.cvtColor(roi_rgb, cv2.COLOR_RGB2GRAY)
     stroke_px = max(5, int(round(font_size_pt * (CLEAN_DPI / 72.0) * 0.48)) | 1)
@@ -339,11 +358,20 @@ def _clean_vector_or_hybrid_page(
             text=fitz.PDF_REDACT_TEXT_REMOVE,
         )
 
+    # Guard pixel inpainting against touching neighboring non-icon raster illustrations too
+    icon_boxes = [ic.orig_bbox_pt for b in blocks for ic in b.inline_icons]
+    extra_art_guards = [
+        obs
+        for obs in page_info.graphic_obstacles
+        if obs.area() >= 600.0 and not any(obs.intersects(icb, padding=1.5) for icb in icon_boxes)
+    ]
+    inpaint_guards = list(protected) + extra_art_guards
+
     for target_rect, font_size_pt, is_icon in residual_targets:
         _clean_residual_patch_on_vector_page(
             page=page,
             target_rect=target_rect,
-            protected_zones=protected,
+            protected_zones=inpaint_guards,
             font_size_pt=font_size_pt,
             is_icon=is_icon,
         )
@@ -440,6 +468,39 @@ def _clean_scan_page_to_doc(
     new_page.insert_image(new_page.rect, stream=buf.getvalue())
 
 
+def _clean_single_page_to_pdf_bytes(
+    input_pdf_str: str,
+    pno: int,
+    pinfo: PageInfo,
+    page_blocks: list[TextBlockRecord],
+) -> tuple[int, bytes]:
+    """Thread-safe worker: opens its own fitz.Document handle, cleans 1 page, returns serialized 1-page PDF bytes."""
+    src_doc = fitz.open(input_pdf_str)
+    tmp_doc = fitz.open()
+    try:
+        if src_doc.is_encrypted or src_doc.needs_pass:
+            src_doc.authenticate("")
+        src_idx = pno - 1
+        if pinfo.page_kind.upper() == "SCAN":
+            _clean_scan_page_to_doc(
+                src_page=src_doc[src_idx],
+                out_doc=tmp_doc,
+                page_info=pinfo,
+                blocks=page_blocks,
+            )
+        else:
+            tmp_doc.insert_pdf(src_doc, from_page=src_idx, to_page=src_idx)
+            _clean_vector_or_hybrid_page(
+                page=tmp_doc[-1],
+                page_info=pinfo,
+                blocks=page_blocks,
+            )
+        return pno, tmp_doc.tobytes(deflate=True)
+    finally:
+        tmp_doc.close()
+        src_doc.close()
+
+
 def clean_pdf_pages(
     input_pdf: Path,
     ws_dir: Path,
@@ -470,26 +531,53 @@ def clean_pdf_pages(
 
         out_doc = fitz.open()
         try:
-            for pno in selected_pnos:
-                src_idx = pno - 1
-                pinfo = pages_map[pno]
-                page_blocks = blocks_by_page.get(pno, [])
+            if len(selected_pnos) >= 4:
+                # Thread-safe parallel cleaning: each worker owns its own fitz.Document handle
+                max_workers = min(4, max(2, os.cpu_count() or 2), len(selected_pnos))
+                input_str = str(input_pdf)
+                page_bytes_by_pno: dict[int, bytes] = {}
+                with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                    futures = [
+                        pool.submit(
+                            _clean_single_page_to_pdf_bytes,
+                            input_str,
+                            pno,
+                            pages_map[pno],
+                            blocks_by_page.get(pno, []),
+                        )
+                        for pno in selected_pnos
+                    ]
+                    for fut in futures:
+                        res_pno, pdf_bytes = fut.result()
+                        page_bytes_by_pno[res_pno] = pdf_bytes
 
-                if pinfo.page_kind.upper() == "SCAN":
-                    _clean_scan_page_to_doc(
-                        src_page=src_doc[src_idx],
-                        out_doc=out_doc,
-                        page_info=pinfo,
-                        blocks=page_blocks,
-                    )
-                else:
-                    out_doc.insert_pdf(src_doc, from_page=src_idx, to_page=src_idx)
-                    dest_page = out_doc[-1]
-                    _clean_vector_or_hybrid_page(
-                        page=dest_page,
-                        page_info=pinfo,
-                        blocks=page_blocks,
-                    )
+                for pno in selected_pnos:
+                    part_doc = fitz.open(stream=page_bytes_by_pno[pno], filetype="pdf")
+                    try:
+                        out_doc.insert_pdf(part_doc)
+                    finally:
+                        part_doc.close()
+            else:
+                for pno in selected_pnos:
+                    src_idx = pno - 1
+                    pinfo = pages_map[pno]
+                    page_blocks = blocks_by_page.get(pno, [])
+
+                    if pinfo.page_kind.upper() == "SCAN":
+                        _clean_scan_page_to_doc(
+                            src_page=src_doc[src_idx],
+                            out_doc=out_doc,
+                            page_info=pinfo,
+                            blocks=page_blocks,
+                        )
+                    else:
+                        out_doc.insert_pdf(src_doc, from_page=src_idx, to_page=src_idx)
+                        dest_page = out_doc[-1]
+                        _clean_vector_or_hybrid_page(
+                            page=dest_page,
+                            page_info=pinfo,
+                            blocks=page_blocks,
+                        )
 
             cleaned_path = ws_dir / "cleaned_base.pdf"
             out_doc.save(cleaned_path, garbage=3, deflate=True)

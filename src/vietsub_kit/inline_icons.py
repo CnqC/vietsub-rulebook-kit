@@ -97,50 +97,103 @@ def collect_page_small_graphics(page: fitz.Page) -> list[BBoxPt]:
             next_merged.append(cur)
         merged = next_merged
 
-    # Keep only valid inline icon dimensions [6 pt .. 26 pt]
-    valid = [
-        b
-        for b in merged
-        if MIN_ICON_PT <= b.width <= MAX_ICON_PT and MIN_ICON_PT <= b.height <= MAX_ICON_PT
-    ]
+    # Keep only valid inline icon dimensions [6 pt .. 26 pt] and skip page-corner frame ornaments
+    page_w = float(page.rect.width)
+    page_h = float(page.rect.height)
+    corner_margin = 22.0
+    valid: list[BBoxPt] = []
+    for b in merged:
+        if not (MIN_ICON_PT <= b.width <= MAX_ICON_PT and MIN_ICON_PT <= b.height <= MAX_ICON_PT):
+            continue
+        near_h_edge = (b.x < corner_margin) or (b.x1 > page_w - corner_margin)
+        near_v_edge = (b.y < corner_margin) or (b.y1 > page_h - corner_margin)
+        if near_h_edge and near_v_edge:
+            continue
+        valid.append(b)
     valid.sort(key=lambda b: (b.y, b.x))
     return valid
 
 
 def _clean_alpha_corners(rgba: np.ndarray) -> np.ndarray:
-    """If the 4 corners share a uniform opaque paper/parchment color, make border-connected paper transparent."""
+    """Adaptively remove uniform or textured paper/parchment background connected to the 4 outer edges,
+    plus trim stray adjacent parenthesis/punctuation slivers touching extreme left/right borders."""
     h, w, ch = rgba.shape
-    if ch != 4 or h < 4 or w < 4:
-        return rgba
-    corners = np.array([rgba[0, 0], rgba[0, w - 1], rgba[h - 1, 0], rgba[h - 1, w - 1]], dtype=np.int16)
-    if not np.all(corners[:, 3] == 255):
-        return rgba
-    # Check that all 4 corners share the same uniform paper/parchment tint (max spread <= 12)
-    rgb_spread = int(np.max(np.ptp(corners[:, :3], axis=0)))
-    if rgb_spread > 12:
+    if ch != 4 or h < 6 or w < 6:
         return rgba
 
-    rgb = rgba[:, :, :3].copy()
-    mask = np.zeros((h + 2, w + 2), dtype=np.uint8)
-    flags = 4 | (255 << 8) | cv2.FLOODFILL_MASK_ONLY
-    for seed in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)):
-        cv2.floodFill(rgb, mask, seedPoint=seed, newVal=(255, 255, 255), loDiff=(8, 8, 8), upDiff=(8, 8, 8), flags=flags)
-    bg_mask = mask[1 : h + 1, 1 : w + 1] == 255
-    # Only apply if some non-background icon pixels remain in the center
-    if int(np.count_nonzero(~bg_mask)) >= max(4, int(h * w * 0.05)):
-        out = rgba.copy()
-        out[bg_mask, 3] = 0
-        return out
-    return rgba
+    # Sample the 1px outer perimeter ring
+    border_px = np.concatenate(
+        [rgba[0, :, :], rgba[h - 1, :, :], rgba[1 : h - 1, 0, :], rgba[1 : h - 1, w - 1, :]],
+        axis=0,
+    )
+    opaque_border = border_px[border_px[:, 3] >= 240]
+    if len(opaque_border) < max(8, int(len(border_px) * 0.5)):
+        return rgba
+
+    border_rgb = opaque_border[:, :3].astype(np.float32)
+    bg_median = np.median(border_rgb, axis=0)
+    border_dists = np.linalg.norm(border_rgb - bg_median.reshape(1, 3), axis=1)
+    # Require >= 65% of outer perimeter pixels to match a coherent paper/parchment tint (dist <= 32)
+    if float(np.percentile(border_dists, 65)) > 32.0:
+        return rgba
+
+    rgb_f = rgba[:, :, :3].astype(np.float32)
+    dist_map = np.linalg.norm(rgb_f - bg_median.reshape(1, 1, 3), axis=2)
+
+    # Adaptive border-connected paper mask (handles textured parchment with RGB variance up to ~32)
+    bg_cand = ((dist_map <= 32.0) & (rgba[:, :, 3] >= 200)).astype(np.uint8)
+    num_labels, labels = cv2.connectedComponents(bg_cand, connectivity=4)
+    if num_labels <= 1:
+        return rgba
+
+    border_labels = set(np.unique(labels[0, :]).tolist())
+    border_labels.update(np.unique(labels[h - 1, :]).tolist())
+    border_labels.update(np.unique(labels[:, 0]).tolist())
+    border_labels.update(np.unique(labels[:, w - 1]).tolist())
+    border_labels.discard(0)
+    if not border_labels:
+        return rgba
+
+    bg_mask = np.isin(labels, list(border_labels))
+    # Only apply if meaningful foreground pixels remain
+    if int(np.count_nonzero(~bg_mask)) < max(4, int(h * w * 0.05)):
+        return rgba
+
+    out = rgba.copy()
+    out[bg_mask, 3] = 0
+
+    # Gentle 1px anti-aliased edge feathering on transition pixels (32 < dist <= 46)
+    dilated_bg = cv2.dilate(bg_mask.astype(np.uint8), np.ones((3, 3), dtype=np.uint8), iterations=1).astype(bool)
+    edge_ring = dilated_bg & (~bg_mask) & (dist_map <= 46.0)
+    if np.any(edge_ring):
+        t = np.clip((dist_map[edge_ring] - 30.0) / 16.0, 0.0, 1.0)
+        out[edge_ring, 3] = np.minimum(out[edge_ring, 3], (t * 255.0).astype(np.uint8))
+
+    # Trim disconnected narrow punctuation slivers (e.g. "(" or ")" clipped at extreme left/right 2px border)
+    fg_bin = (out[:, :, 3] > 32).astype(np.uint8)
+    n_fg, fg_labels, fg_stats, _ = cv2.connectedComponentsWithStats(fg_bin, connectivity=8)
+    if n_fg > 2:
+        total_fg_area = int(np.count_nonzero(fg_bin))
+        cx0, cx1 = int(w * 0.22), int(w * 0.78)
+        for lbl in range(1, n_fg):
+            lx = int(fg_stats[lbl, cv2.CC_STAT_LEFT])
+            lw = int(fg_stats[lbl, cv2.CC_STAT_WIDTH])
+            larea = int(fg_stats[lbl, cv2.CC_STAT_AREA])
+            touches_lr = (lx <= 1) or (lx + lw >= w - 1)
+            outside_center = (lx + lw <= cx0) or (lx >= cx1)
+            if touches_lr and outside_center and lw <= max(3, int(w * 0.18)) and larea < total_fg_area * 0.22:
+                out[fg_labels == lbl, 3] = 0
+
+    return out
 
 
 def _render_icon_png(page: fitz.Page, icon_bbox: BBoxPt, out_path: Path) -> None:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     clip = fitz.Rect(
-        icon_bbox.x - 1.2,
-        icon_bbox.y - 1.2,
-        icon_bbox.x1 + 1.2,
-        icon_bbox.y1 + 1.2,
+        icon_bbox.x - 0.6,
+        icon_bbox.y - 0.6,
+        icon_bbox.x1 + 0.6,
+        icon_bbox.y1 + 0.6,
     ) & page.rect
     scale = 300.0 / 72.0
     pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), clip=clip, alpha=True)
