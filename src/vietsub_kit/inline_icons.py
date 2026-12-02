@@ -97,17 +97,20 @@ def collect_page_small_graphics(page: fitz.Page) -> list[BBoxPt]:
             next_merged.append(cur)
         merged = next_merged
 
-    # Keep only valid inline icon dimensions [6 pt .. 26 pt] and skip page-corner frame ornaments
-    page_w = float(page.rect.width)
-    page_h = float(page.rect.height)
-    corner_margin = 22.0
+    # Keep only valid inline icon dimensions [6 pt .. 26 pt] and skip page-corner / margin frame ornaments
+    pr = page.rect
+    px0, py0, px1, py1 = float(pr.x0), float(pr.y0), float(pr.x1), float(pr.y1)
+    edge_tight = 24.0
+    corner_reach = 68.0
     valid: list[BBoxPt] = []
     for b in merged:
         if not (MIN_ICON_PT <= b.width <= MAX_ICON_PT and MIN_ICON_PT <= b.height <= MAX_ICON_PT):
             continue
-        near_h_edge = (b.x < corner_margin) or (b.x1 > page_w - corner_margin)
-        near_v_edge = (b.y < corner_margin) or (b.y1 > page_h - corner_margin)
-        if near_h_edge and near_v_edge:
+        near_h_tight = (b.x < px0 + edge_tight) or (b.x1 > px1 - edge_tight)
+        near_v_tight = (b.y < py0 + edge_tight) or (b.y1 > py1 - edge_tight)
+        near_h_corner = (b.x < px0 + corner_reach) or (b.x1 > px1 - corner_reach)
+        near_v_corner = (b.y < py0 + corner_reach) or (b.y1 > py1 - corner_reach)
+        if (near_h_tight and near_v_corner) or (near_v_tight and near_h_corner):
             continue
         valid.append(b)
     valid.sort(key=lambda b: (b.y, b.x))

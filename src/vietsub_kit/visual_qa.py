@@ -37,7 +37,13 @@ def compute_qa_cache_fingerprint(ws_dir: Path, page_numbers: list[int]) -> str:
             h.update(f"|{fname}:{st.st_size}:{st.st_mtime_ns}".encode("utf-8"))
         else:
             h.update(f"|{fname}:missing".encode("utf-8"))
-    for fname in ("layout_boxes.json", "translations_map.json", "layout_overrides.json"):
+    for fname in (
+        "01_Page_Analysis.json",
+        "cleaned_pages_index.json",
+        "layout_boxes.json",
+        "translations_map.json",
+        "layout_overrides.json",
+    ):
         fpath = ws_dir / fname
         if fpath.exists():
             data = fpath.read_bytes()
@@ -141,7 +147,10 @@ def _extract_page_text_line_rects(page: fitz.Page) -> list[tuple[BBoxPt, str]]:
     """Extract trimmed non-whitespace text lines and their exact tight bboxes from a PDF page."""
     lines_out: list[tuple[BBoxPt, str]] = []
     try:
-        td = page.get_text("dict")
+        td = page.get_text(
+            "dict",
+            flags=fitz.TEXTFLAGS_DICT & ~fitz.TEXT_PRESERVE_IMAGES,
+        )
     except Exception:
         return lines_out
 
@@ -1217,15 +1226,26 @@ def verify_workspace_layout(
     requested_set = set(page_numbers) if page_numbers is not None else None
     target_pnos = [p for p in doc_page_numbers if requested_set is None or p in requested_set]
 
-    # Fast-path cache check: if render just audited the exact unmodified workspace, skip redundant rasterization!
+    # Fast-path per-page cache check: cache hits ONLY if every requested page was freshly audited
+    # under the exact current workspace fingerprint (partial runs never poison un-audited pages!).
     all_doc_fp = compute_qa_cache_fingerprint(ws_dir, doc_page_numbers)
-    cached_fp = str(existing_qa.get("qa_cache_fingerprint") or "")
+    existing_page_fps: dict[str, str] = {}
+    raw_page_fps = existing_qa.get("page_cache_fingerprints")
+    if isinstance(raw_page_fps, dict):
+        existing_page_fps = {str(k): str(v) for k, v in raw_page_fps.items()}
+    elif existing_qa.get("qa_cache_fingerprint"):
+        # Backward compatibility for full reports written before per-page fingerprint maps
+        legacy_fp = str(existing_qa["qa_cache_fingerprint"])
+        for p in existing_pages_by_no:
+            existing_page_fps[str(p)] = legacy_fp
+
     if (
         not force
-        and cached_fp
-        and cached_fp == all_doc_fp
         and target_pnos
-        and all(p in existing_pages_by_no for p in target_pnos)
+        and all(
+            (p in existing_pages_by_no) and (existing_page_fps.get(str(p)) == all_doc_fp)
+            for p in target_pnos
+        )
     ):
         ordered_cached = [existing_pages_by_no[k] for k in sorted(existing_pages_by_no.keys())]
         sub_pages = [existing_pages_by_no[p] for p in target_pnos]
@@ -1254,6 +1274,7 @@ def verify_workspace_layout(
             "pages": sub_pages if requested_set is not None else ordered_cached,
             "qa_report_path": str(qa_report_path),
             "qa_cache_fingerprint": all_doc_fp,
+            "page_cache_fingerprints": existing_page_fps,
         }
 
     analysis_path = ws_dir / "01_Page_Analysis.json"
@@ -1382,6 +1403,13 @@ def verify_workspace_layout(
     ]
     passed = agg_errors == 0
 
+    updated_page_fps = dict(existing_page_fps)
+    for pno in checked_pages:
+        updated_page_fps[str(pno)] = all_doc_fp
+    all_pages_fresh = bool(ordered_pages) and all(
+        updated_page_fps.get(str(p["page_number"])) == all_doc_fp for p in ordered_pages
+    )
+
     report: dict[str, Any] = {
         "passed": passed,
         "cache_hit": False,
@@ -1398,11 +1426,22 @@ def verify_workspace_layout(
         "total_blocks_rendered": sum(len(p.get("blocks", [])) for p in ordered_pages),
         "pages": ordered_pages if requested_set is None else [updated_pages_by_no[p] for p in checked_pages],
         "qa_report_path": str(qa_report_path),
-        "qa_cache_fingerprint": all_doc_fp,
+        "qa_cache_fingerprint": all_doc_fp if all_pages_fresh else "",
+        "page_cache_fingerprints": updated_page_fps,
     }
 
     if write_artifacts:
+        full_errors = sum(int(p.get("error_count", 0)) for p in ordered_pages)
+        full_warnings = sum(int(p.get("warning_count", 0)) for p in ordered_pages)
+        full_counts: Counter[str] = Counter()
+        for p in ordered_pages:
+            for code, cnt in (p.get("issue_counts_by_code") or {}).items():
+                full_counts[code] += int(cnt)
         full_report_to_save = dict(report)
+        full_report_to_save["passed"] = full_errors == 0
+        full_report_to_save["error_count"] = full_errors
+        full_report_to_save["warning_count"] = full_warnings
+        full_report_to_save["issue_counts_by_code"] = dict(sorted(full_counts.items()))
         full_report_to_save["pages"] = ordered_pages
         full_report_to_save["flagged_pages"] = flagged_pages
         full_report_to_save["flagged_visual_pages"] = flagged_pages

@@ -245,7 +245,10 @@ def _clean_residual_patch_on_vector_page(
     if max_interior_dev < 8.0:
         return
 
-    if ring_std < SOLID_BG_STD_THRESHOLD:
+    hits_protected_guard = any(
+        not (target_rect & fitz.Rect(pz.to_rect_tuple())).is_empty for pz in protected_zones
+    )
+    if ring_std < SOLID_BG_STD_THRESHOLD and not hits_protected_guard:
         fill_color = (
             float(np.clip(ring_median[0] / 255.0, 0.0, 1.0)),
             float(np.clip(ring_median[1] / 255.0, 0.0, 1.0)),
@@ -360,11 +363,24 @@ def _clean_vector_or_hybrid_page(
 
     # Guard pixel inpainting against touching neighboring non-icon raster illustrations too
     icon_boxes = [ic.orig_bbox_pt for b in blocks for ic in b.inline_icons]
-    extra_art_guards = [
-        obs
-        for obs in page_info.graphic_obstacles
-        if obs.area() >= 600.0 and not any(obs.intersects(icb, padding=1.5) for icb in icon_boxes)
-    ]
+    extra_art_guards: list[BBoxPt] = []
+    for obs in page_info.graphic_obstacles:
+        if obs.area() < 600.0:
+            continue
+        # Only skip small obstacles that actually represent an extracted inline icon itself;
+        # NEVER drop large raster card artwork or illustrations!
+        is_same_as_icon = False
+        if obs.area() <= 900.0:
+            for icb in icon_boxes:
+                ix0 = max(obs.x, icb.x)
+                iy0 = max(obs.y, icb.y)
+                ix1 = min(obs.x1, icb.x1)
+                iy1 = min(obs.y1, icb.y1)
+                if ix1 > ix0 and iy1 > iy0 and ((ix1 - ix0) * (iy1 - iy0)) >= 0.45 * obs.area():
+                    is_same_as_icon = True
+                    break
+        if not is_same_as_icon:
+            extra_art_guards.append(obs)
     inpaint_guards = list(protected) + extra_art_guards
 
     for target_rect, font_size_pt, is_icon in residual_targets:

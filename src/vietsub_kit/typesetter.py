@@ -221,8 +221,11 @@ def _compute_banner_vertical_center(
     while bot_row < pix.height - 1 and row_dist[bot_row + 1] <= tol:
         bot_row += 1
 
-    # Require at least one clear top & bottom boundary inside our search window so full dark pages aren't misread as ribbons
-    if top_row == 0 and bot_row == pix.height - 1:
+    # Require BOTH top & bottom ribbon edges clearly bounded inside our search window
+    # (allow flush-to-page-edge only on one side, never extending past the search window into a tall dark panel)
+    unbounded_top = (top_row <= 1) and (sy0 > float(pr.y0) + 1.0)
+    unbounded_bot = (bot_row >= pix.height - 2) and (sy1 < float(pr.y1) - 1.0)
+    if unbounded_top or unbounded_bot or (top_row <= 1 and bot_row >= pix.height - 2):
         return None
 
     ribbon_y0 = sy0 + (top_row / scale)
@@ -654,7 +657,8 @@ def _compute_wrapped_height(
     max_icon_first = max((a.height_pt for a in lines[0].atoms if a.kind == "icon"), default=0.0)
     if len(lines) == 1:
         return max(fontsize * 1.15, max_icon_first)
-    return (len(lines) - 1) * eff_lh + max(fontsize * 1.18, max_icon_first)
+    max_icon_last = max((a.height_pt for a in lines[-1].atoms if a.kind == "icon"), default=0.0)
+    return max(max_icon_first, (len(lines) - 1) * eff_lh + max(fontsize * 1.18, max_icon_last))
 
 
 def _resolve_line_height(block: TextBlockRecord, fs: float, base_fs: float) -> float:
@@ -1063,6 +1067,13 @@ def _render_single_block(
 
     base_fs = block.optical_font_size_pt if block.optical_font_size_pt > 0.0 else block.font_size_pt
 
+    # Detect a tall leading inline icon (drop-cap badge / phase emblem) so continuation lines wrap right of it
+    lead_icon_ref: InlineIconRef | None = None
+    if not is_rotated and align in ("left", "justify"):
+        m_lead_icon = ICON_TOKEN_RE.match(effective_target_text.lstrip())
+        if m_lead_icon is not None:
+            lead_icon_ref = icon_lookup.get(m_lead_icon.group(0))
+
     chosen_scale = fit_scales[-1]
     chosen_lines: list[WrappedLine] = []
     chosen_fs = max(4.5, base_fs * user_font_scale * chosen_scale)
@@ -1087,27 +1098,64 @@ def _render_single_block(
                 n_dots = max(2, int(avail_dots // w_dot))
                 candidate_text = f"{left_part}{dot_unit * n_dots} {right_part}"
 
+        tall_lead_iw = 0.0
+        tall_lead_ih = 0.0
+        tall_lead_indent_dx = 0.0
+        if lead_icon_ref is not None:
+            cand_iw = max(4.0, lead_icon_ref.width_pt * icon_scale)
+            cand_ih = max(4.0, lead_icon_ref.height_pt * icon_scale)
+            if cand_ih > cur_lh * 1.15 and cand_iw < flow_w * 0.45:
+                cur_space_w = float(font.text_length(" ", fontsize=fs))
+                icon_pad = max(4.8, cand_iw * 0.24) if cand_iw >= 18.0 else 2.0
+                tall_lead_iw = cand_iw
+                tall_lead_ih = cand_ih
+                tall_lead_indent_dx = cand_iw + icon_pad + cur_space_w
+
         bounds_fn: Callable[[int, float], tuple[float, float]] | None = None
-        if use_banded_bounds:
+        if use_banded_bounds or tall_lead_ih > 0.0:
+            border_right_cap = eff_x + (max_line_w / WRAP_WIDTH_SLACK)
+
             def _make_bounds_fn(
                 cur_eff_y: float,
                 cur_eff_x: float,
                 cur_eff_w: float,
                 bound_lh: float,
+                lead_ih: float,
+                lead_dx: float,
+                r_cap: float,
+                banded: bool,
             ) -> Callable[[int, float], tuple[float, float]]:
                 def _fn(line_idx: int, cur_fs: float) -> tuple[float, float]:
-                    y_top = cur_eff_y + line_idx * bound_lh
-                    return _resolve_line_x_interval(
-                        y_top=y_top,
-                        line_h=bound_lh,
-                        eff_x=cur_eff_x,
-                        eff_w=cur_eff_w,
-                        flow_bands=shifted_flow_bands,
-                        line_obstacles=line_obstacles,
-                    )
+                    if banded:
+                        y_top = cur_eff_y + line_idx * bound_lh
+                        lx0, lx1 = _resolve_line_x_interval(
+                            y_top=y_top,
+                            line_h=bound_lh,
+                            eff_x=cur_eff_x,
+                            eff_w=cur_eff_w,
+                            flow_bands=shifted_flow_bands,
+                            line_obstacles=line_obstacles,
+                        )
+                    else:
+                        lx0 = cur_eff_x
+                        lx1 = min(cur_eff_x + cur_eff_w, r_cap)
+                    if lead_ih > 0.0 and line_idx >= 1 and (line_idx * bound_lh) < (lead_ih - 0.5):
+                        indented_x0 = max(lx0, cur_eff_x + lead_dx)
+                        if lx1 - indented_x0 >= max(32.0, cur_fs * 3.0):
+                            lx0 = indented_x0
+                    return lx0, lx1
                 return _fn
 
-            bounds_fn = _make_bounds_fn(eff_y, eff_x, eff_w, cur_lh)
+            bounds_fn = _make_bounds_fn(
+                eff_y,
+                eff_x,
+                eff_w,
+                cur_lh,
+                tall_lead_ih,
+                tall_lead_indent_dx,
+                border_right_cap,
+                use_banded_bounds,
+            )
 
         lines, horiz_over = _wrap_text_and_icons(
             target_text=candidate_text,
@@ -1151,6 +1199,11 @@ def _render_single_block(
         morph = (fitz.Point(stage_cx, stage_cy), rot_mat)
     else:
         local_left = eff_x
+        is_banner_heading_candidate = (
+            block.category.upper() == "HEADING"
+            or block.is_bold
+            or block.font_size_pt >= 11.0
+        )
         banner_span = (
             _compute_banner_vertical_center(
                 cleaned_page=cleaned_page,
@@ -1159,12 +1212,24 @@ def _render_single_block(
                 font_size_pt=chosen_fs,
             )
             if (
-                len(chosen_lines) == 1
+                is_banner_heading_candidate
+                and len(chosen_lines) == 1
                 and abs(dy_pt) < 0.01
                 and not diacritic_clearance_applied
             )
             else None
         )
+        # Reject ribbon centering if another block shares the same vertical ribbon & horizontal band
+        if banner_span is not None and page_blocks is not None:
+            ribbon_y0_chk, ribbon_y1_chk, _ = banner_span
+            for other_b in page_blocks:
+                if other_b.block_id == block.block_id:
+                    continue
+                ob = other_b.bbox_pt
+                if ob.y1 > ribbon_y0_chk + 0.5 and ob.y < ribbon_y1_chk - 0.5:
+                    if ob.x1 > eff_x - 4.0 and ob.x < eff_x + eff_w + 4.0:
+                        banner_span = None
+                        break
         if banner_span is not None:
             ribbon_y0, ribbon_y1, ribbon_cy = banner_span
             # Give slight downward headroom for stacked uppercase Vietnamese diacritics (Ổ, Á, Ắ, Ể...)
@@ -1248,8 +1313,11 @@ def _render_single_block(
                     run_text_parts = []
 
                 cursor_x += gap
-                mid_y = baseline_y - chosen_fs * 0.36
-                iy0 = mid_y - atom.height_pt * 0.5
+                if not is_rotated and line_idx == 0 and atom_idx == 0 and atom.height_pt > line_height * 1.15:
+                    iy0 = local_top
+                else:
+                    mid_y = baseline_y - chosen_fs * 0.36
+                    iy0 = mid_y - atom.height_pt * 0.5
                 icon_rect = fitz.Rect(cursor_x, iy0, cursor_x + atom.width_pt, iy0 + atom.height_pt)
                 if atom.icon_ref is not None:
                     asset_path = _resolve_icon_asset_path(ws_dir, atom.icon_ref)
@@ -1454,7 +1522,9 @@ def _compute_vertical_stack_dy(
     if not (1.5 <= orig_gap <= 18.0):
         return 0.0
 
-    # Stay anchored if a horizontal neighbor block, illustration, mockup, or horizontal border sits beside/above blk
+    # Stay anchored if a CLOSE horizontal neighbor (margin callout / table cell), nearby illustration,
+    # mockup, or horizontal border sits beside/between prev_blk and blk — without letting an unrelated
+    # 2nd column disable stack rhythm!
     band_y0 = prev_blk.bbox_pt.y1 - 1.0
     band_y1 = blk.bbox_pt.y1 + 2.0
     for other in active_page_blks:
@@ -1462,11 +1532,18 @@ def _compute_vertical_stack_dy(
             continue
         ob = other.bbox_pt
         if ob.y1 > blk.bbox_pt.y - 2.0 and ob.y < blk.bbox_pt.y1 + 2.0:
-            if ob.x1 <= blk.bbox_pt.x + 2.0 or ob.x >= blk.bbox_pt.x1 - 2.0:
-                return 0.0
+            if ob.x1 <= blk.bbox_pt.x + 2.0:
+                h_gap = max(0.0, blk.bbox_pt.x - ob.x1)
+                if h_gap <= 12.0 or (h_gap <= 24.0 and ob.width < 100.0):
+                    return 0.0
+            elif ob.x >= blk.bbox_pt.x1 - 2.0:
+                h_gap = max(0.0, ob.x - blk.bbox_pt.x1)
+                if h_gap <= 12.0 or (h_gap <= 24.0 and ob.width < 100.0):
+                    return 0.0
     for obs in list(pinfo.graphic_obstacles) + list(pinfo.protected_mockup_zones):
         if obs.y1 > band_y0 and obs.y < band_y1:
-            return 0.0
+            if obs.x1 >= blk.bbox_pt.x - 24.0 and obs.x <= blk.bbox_pt.x1 + 24.0:
+                return 0.0
     for seg in pinfo.border_segments:
         if seg.height <= 4.0 and seg.width >= 20.0:
             if prev_blk.bbox_pt.y1 - 2.0 <= seg.y <= blk.bbox_pt.y + 2.0:
@@ -1488,10 +1565,25 @@ def _compute_vertical_stack_dy(
         delta = desired_y - blk.bbox_pt.y
         return round(max(-prev_lh * 1.5, min(0.0, delta)), 2)
 
-    # Case B: Previous paragraph grew slightly taller -> nudge down gently so paragraphs never touch
+    # Case B: Previous paragraph grew slightly taller -> nudge down gently ONLY within available lower clearance
     min_safe_y = prev_rendered_y1 + max(2.0, min(orig_gap, 5.0))
     if min_safe_y > blk.bbox_pt.y + 0.5:
-        return round(min(6.0, min_safe_y - blk.bbox_pt.y), 2)
+        next_floor_y = pinfo.height_pt - 6.0
+        for other in active_page_blks:
+            if other.block_id in (blk.block_id, prev_blk.block_id):
+                continue
+            ob = other.bbox_pt
+            if ob.x1 > blk.bbox_pt.x + 2.0 and ob.x < blk.bbox_pt.x1 - 2.0 and ob.y >= blk.bbox_pt.y1 - 1.0:
+                next_floor_y = min(next_floor_y, ob.y - 2.0)
+        for obs in list(pinfo.graphic_obstacles) + list(pinfo.protected_mockup_zones):
+            if obs.x1 > blk.bbox_pt.x + 2.0 and obs.x < blk.bbox_pt.x1 - 2.0 and obs.y >= blk.bbox_pt.y1 - 1.0:
+                next_floor_y = min(next_floor_y, obs.y - 2.0)
+        for seg in pinfo.border_segments:
+            if seg.height <= 4.0 and seg.width >= 16.0:
+                if seg.x1 > blk.bbox_pt.x + 2.0 and seg.x < blk.bbox_pt.x1 - 2.0 and seg.y >= blk.bbox_pt.y1 - 1.0:
+                    next_floor_y = min(next_floor_y, seg.y - 2.0)
+        max_down = max(0.0, next_floor_y - blk.bbox_pt.y1)
+        return round(min(6.0, min_safe_y - blk.bbox_pt.y, max_down), 2)
 
     return 0.0
 
@@ -1621,7 +1713,7 @@ def render_localized_pages(
             body_cols = _infer_page_columns(active_page_blks, float(page.rect.width))
 
             block_reports: list[dict[str, Any]] = []
-            prev_col_rendered: dict[int, tuple[TextBlockRecord, dict[str, Any]]] = {}
+            rendered_history: list[tuple[TextBlockRecord, dict[str, Any]]] = []
             for blk in active_page_blks:
                 ov = dict(overrides_map.get(blk.block_id, {}))
                 custom_txt = ov.get("custom_text")
@@ -1639,9 +1731,13 @@ def render_localized_pages(
                 if not target_text.strip():
                     continue
 
-                col_bucket = int(round(blk.bbox_pt.x / 20.0))
                 if "dy_pt" not in ov:
-                    prev_pair = prev_col_rendered.get(col_bucket)
+                    prev_pair: tuple[TextBlockRecord, dict[str, Any]] | None = None
+                    for cand_blk, cand_rep in reversed(rendered_history):
+                        h_overlap = min(blk.bbox_pt.x1, cand_blk.bbox_pt.x1) - max(blk.bbox_pt.x, cand_blk.bbox_pt.x)
+                        if h_overlap > 10.0 and cand_blk.bbox_pt.y < blk.bbox_pt.y:
+                            prev_pair = (cand_blk, cand_rep)
+                            break
                     if prev_pair is not None:
                         stack_dy = _compute_vertical_stack_dy(
                             blk=blk,
@@ -1669,7 +1765,7 @@ def render_localized_pages(
                     cleaned_page=cleaned_page,
                 )
                 block_reports.append(rep)
-                prev_col_rendered[col_bucket] = (blk, rep)
+                rendered_history.append((blk, rep))
                 total_blocks_rendered += 1
 
             qa_out = audit_page_visual_layout(
@@ -1778,9 +1874,21 @@ def render_localized_pages(
 
         qa_report_path = ws_dir / "06_Visual_QA_Report.json"
         merged_page_reports = list(page_reports)
+        prev_page_fps: dict[str, str] = {}
         if preserve_unrequested and qa_report_path.exists():
             try:
                 prev_qa = json.loads(qa_report_path.read_text(encoding="utf-8"))
+                raw_prev_fps = prev_qa.get("page_cache_fingerprints")
+                if isinstance(raw_prev_fps, dict):
+                    prev_page_fps = {str(k): str(v) for k, v in raw_prev_fps.items()}
+                else:
+                    legacy_fp = str(prev_qa.get("qa_cache_fingerprint", ""))
+                    if legacy_fp:
+                        prev_page_fps = {
+                            str(int(pp.get("page_number", 0))): legacy_fp
+                            for pp in prev_qa.get("pages", [])
+                            if int(pp.get("page_number", 0)) > 0
+                        }
                 rendered_set = set(rendered_pages)
                 for prev_p in prev_qa.get("pages", []):
                     pp_no = int(prev_p.get("page_number", -1))
@@ -1793,6 +1901,7 @@ def render_localized_pages(
                 merged_page_reports.sort(key=lambda r: int(r.get("page_number", 0)))
             except Exception:
                 merged_page_reports = list(page_reports)
+                prev_page_fps = {}
 
         all_auto_pass = sorted(
             int(p["page_number"]) for p in merged_page_reports if p.get("status") == "AUTO_VISUAL_PASS"
@@ -1803,6 +1912,12 @@ def render_localized_pages(
 
         all_report_pnos = [int(p["page_number"]) for p in merged_page_reports]
         qa_cache_fp = compute_qa_cache_fingerprint(ws_dir, all_report_pnos)
+        page_cache_fps = dict(prev_page_fps) if preserve_unrequested else {}
+        for pno in rendered_pages:
+            page_cache_fps[str(pno)] = qa_cache_fp
+        all_pages_fresh = bool(merged_page_reports) and all(
+            page_cache_fps.get(str(int(p["page_number"]))) == qa_cache_fp for p in merged_page_reports
+        )
 
         qa_report = {
             "passed": total_error_count == 0,
@@ -1817,7 +1932,8 @@ def render_localized_pages(
             "flagged_visual_pages": all_flagged if preserve_unrequested else flagged_pages,
             "total_blocks_rendered": total_blocks_rendered,
             "pages": merged_page_reports,
-            "qa_cache_fingerprint": qa_cache_fp,
+            "qa_cache_fingerprint": qa_cache_fp if all_pages_fresh else "",
+            "page_cache_fingerprints": page_cache_fps,
         }
         qa_report_path.write_text(json.dumps(qa_report, ensure_ascii=False, indent=2), encoding="utf-8")
         qa_report["qa_report_path"] = str(qa_report_path)

@@ -94,7 +94,7 @@ def _detect_column_gutters(
         return []
 
     # Pre-filter side-by-side pairs (same/nearby vertical band) to prove genuine multi-column layout
-    side_pairs: list[tuple[float, float]] = []
+    side_pairs: list[tuple[float, float, float, float]] = []
     for i, a in enumerate(horiz_lines):
         ba: BBoxPt = a["bbox"]
         for j in range(i + 1, len(horiz_lines)):
@@ -105,18 +105,26 @@ def _detect_column_gutters(
             left_b, right_b = (ba, bb) if ba.x <= bb.x else (bb, ba)
             gap = right_b.x - left_b.x1
             if gap >= 9.0:
-                side_pairs.append((left_b.x1, right_b.x))
+                side_pairs.append((left_b.x1, right_b.x, min(ba.y, bb.y), max(ba.y1, bb.y1)))
 
     if len(side_pairs) < 2:
         return []
 
+    # Only lines sitting inside the vertical band of multi-column rows can invalidate a column gutter
+    # (so centered headings/captions/footers above or below the 2-column body never erase the gutter!)
+    band_y0 = min(sp[2] for sp in side_pairs) - 2.0
+    band_y1 = max(sp[3] for sp in side_pairs) + 2.0
+    col_band_lines = [
+        ln for ln in horiz_lines if ln["bbox"].y1 > band_y0 and ln["bbox"].y < band_y1
+    ]
+
     free_xs: list[int] = []
     for x in range(x_lo, x_hi + 1):
         xf = float(x)
-        crossed = sum(1 for ln in horiz_lines if ln["bbox"].x + 2.0 < xf < ln["bbox"].x1 - 2.0)
+        crossed = sum(1 for ln in col_band_lines if ln["bbox"].x + 2.0 < xf < ln["bbox"].x1 - 2.0)
         if crossed > 0:
             continue
-        pair_votes = sum(1 for lx1, rx0 in side_pairs if lx1 - 1.0 <= xf <= rx0 + 1.0)
+        pair_votes = sum(1 for lx1, rx0, _y0, _y1 in side_pairs if lx1 - 1.0 <= xf <= rx0 + 1.0)
         if pair_votes >= 2:
             free_xs.append(x)
 
@@ -218,7 +226,7 @@ CANDIDATE_STOPWORDS = {
     "than",
 }
 CAP_TERM_RE = re.compile(r"\b[A-Z][A-Za-z0-9'-]{2,}(?:\s+[A-Z][A-Za-z0-9'-]{2,}){0,2}\b")
-BULLET_START_RE = re.compile(r"^(?:[•●▪▸\-–—*]|\d+[\.\)]|[A-Z][\.\)])\s+")
+BULLET_START_RE = re.compile(r"^(?:[•●▪▸◦◆►➢→❖✦\-–—*]|\d+[\.\)]|[A-Z][\.\)])\s+")
 DOT_LEADER_RUN_RE = re.compile(r"(?:\.{4,}|(?:\.\s+){3,}\.)")
 TOC_TRAILING_PAGE_RE = re.compile(
     r"^(.*?\S)\s*((?:\.{4,}|(?:\.\s+){3,}\.))\s*(\d+(?:\s*[,–\-]\s*\d+)*)\s*$"
@@ -1177,6 +1185,7 @@ def _extract_page_logical_blocks(
     image_rects: list[BBoxPt] | None = None,
     graphic_obstacles: list[BBoxPt] | None = None,
     page_rgb_scale: float = 2.0,
+    border_segments: list[BBoxPt] | None = None,
 ) -> list[dict[str, Any]]:
     """Extract, icon-splice, and group text lines into clean logical blocks outside mockup zones."""
     all_small_graphics = [
@@ -1405,8 +1414,14 @@ def _extract_page_logical_blocks(
     enriched_lines.sort(key=lambda r: (r["col_idx"], round(r["text_bbox"].y, 1), r["text_bbox"].x))
     grouped_blocks: list[dict[str, Any]] = []
 
+    horiz_borders = [
+        seg for seg in (border_segments or []) if seg.height <= 4.0 and seg.width >= 15.0
+    ]
+
     for ln in enriched_lines:
-        starts_new_bullet = bool(BULLET_START_RE.match(ln["text"]))
+        ln_txt_strip = ln["text"].lstrip()
+        starts_with_icon = ln_txt_strip.startswith("[ICON_")
+        starts_new_bullet = bool(BULLET_START_RE.match(ln_txt_strip))
         is_toc_ln = bool(ln.get("toc_structure")) or bool(DOT_LEADER_LINE_RE.search(ln["text"]))
         matched_grp: dict[str, Any] | None = None
         ln_tb: BBoxPt = ln["text_bbox"]
@@ -1444,18 +1459,34 @@ def _extract_page_logical_blocks(
                 if not (same_style and horiz_overlap and tight_leading):
                     continue
 
-                # Guard against merging genuinely distinct paragraphs when PyMuPDF split orig_block
-                if not same_orig_block:
-                    prev_txt_stripped = prev_ln["text"].rstrip()
-                    grp_max_w = max(l["text_bbox"].width for l in cand_grp["lines"])
-                    # If the previous line clearly ended a sentence well short of column width, start a new paragraph
-                    if (
-                        prev_txt_stripped
-                        and prev_txt_stripped[-1] in ".!?"
-                        and len(cand_grp["lines"]) >= 2
-                        and prev_tb.width < grp_max_w * 0.72
-                    ):
+                # Never glue stacked table rows separated by a horizontal border line
+                if horiz_borders:
+                    sep_by_border = any(
+                        (prev_tb.y1 - 1.5 <= hseg.y <= ln_tb.y + 1.5)
+                        and (min(hseg.x1, max(prev_tb.x1, ln_tb.x1)) - max(hseg.x, min(prev_tb.x, ln_tb.x)) >= 12.0)
+                        for hseg in horiz_borders
+                    )
+                    if sep_by_border:
                         continue
+
+                # Keep stacked icon-bullet legend entries separate (e.g. "[ICON_01] Gold..." / "[ICON_02] Wood...")
+                prev_txt_stripped = prev_ln["text"].rstrip()
+                if starts_with_icon and (
+                    (not same_orig_block)
+                    or prev_ln["text"].lstrip().startswith("[ICON_")
+                    or (prev_txt_stripped and prev_txt_stripped[-1] in ".!?:")
+                ):
+                    continue
+
+                # Guard against merging genuinely distinct paragraphs/rows when PyMuPDF split orig_block
+                if not same_orig_block:
+                    grp_max_w = max(l["text_bbox"].width for l in cand_grp["lines"])
+                    # Reject merging after a completed sentence when clearly ending a paragraph/1-line cell
+                    if prev_txt_stripped and prev_txt_stripped[-1] in ".!?":
+                        if len(cand_grp["lines"]) >= 2 and prev_tb.width < grp_max_w * 0.72:
+                            continue
+                        if len(cand_grp["lines"]) == 1 and v_gap >= prev_ln["font_size_pt"] * 0.35:
+                            continue
                     # If internal line gap is already known, reject inter-paragraph gaps > internal gap + 2.2pt
                     if len(cand_grp["lines"]) >= 2:
                         internal_gaps = [
@@ -1705,7 +1736,7 @@ def _extract_page_logical_blocks(
         if blk["line_pitch_pt"] > 0.0:
             tier_pitches.setdefault((fs_tier, bool(blk["is_bold"])), []).append(blk["line_pitch_pt"])
 
-        if abs(blk["rotation_deg"]) <= 1.0 and ref_fonts:
+        if abs(blk["rotation_deg"]) <= 1.0 and ref_fonts and blk.get("toc_structure") is None:
             fk = (
                 "bold_italic"
                 if (blk["is_bold"] and blk["is_italic"])
@@ -1721,14 +1752,14 @@ def _extract_page_logical_blocks(
                     ref_w = float(rfont.text_length(plain, fontsize=ln["font_size_pt"]))
                     if orig_w > 12.0 and ref_w > 12.0:
                         ratio = orig_w / ref_w
-                        if 0.65 <= ratio <= 1.25:
+                        if 0.50 <= ratio <= 1.25:
                             tier_width_ratios.setdefault(
                                 (fs_tier, bool(blk["is_bold"]), bool(blk["is_italic"])), []
                             ).append(ratio)
 
     tier_med_pitch = {k: round(float(np.median(v)), 2) for k, v in tier_pitches.items() if v}
     tier_med_ratio = {
-        k: max(0.78, min(1.04, float(np.median(v)))) for k, v in tier_width_ratios.items() if v
+        k: max(0.72, min(1.04, float(np.median(v)))) for k, v in tier_width_ratios.items() if v
     }
 
     for blk in out_blocks:
@@ -1736,7 +1767,11 @@ def _extract_page_logical_blocks(
         fs_tier = round(blk["font_size_pt"] * 2.0) / 2.0
         if blk["line_pitch_pt"] <= 0.0:
             blk["line_pitch_pt"] = tier_med_pitch.get((fs_tier, bool(blk["is_bold"])), 0.0)
-        ratio = tier_med_ratio.get((fs_tier, bool(blk["is_bold"]), bool(blk["is_italic"])), 1.0)
+        tier_key = (fs_tier, bool(blk["is_bold"]), bool(blk["is_italic"]))
+        ratio = tier_med_ratio.get(
+            tier_key,
+            tier_med_ratio.get((fs_tier, bool(blk["is_bold"]), False), 1.0),
+        )
         blk["optical_font_size_pt"] = round(max(4.5, blk["font_size_pt"] * ratio), 2)
 
     out_blocks.sort(key=lambda b: (round(b["bbox"].y, 1), b["bbox"].x))
@@ -1887,7 +1922,8 @@ def _extract_single_page_from_page(
     rotation = int(page.rotation)
     is_spread = width_pt > height_pt * 1.15
 
-    raw_dict = page.get_text("rawdict")
+    no_img_raw_flags = getattr(fitz, "TEXTFLAGS_RAWDICT", 0) & ~getattr(fitz, "TEXT_PRESERVE_IMAGES", 0)
+    raw_dict = page.get_text("rawdict", flags=no_img_raw_flags) if no_img_raw_flags else page.get_text("rawdict")
     t_blocks = _normalize_rawdict_blocks(raw_dict)
     image_rects, drawing_rects = _collect_image_and_drawing_rects(page)
     page_kind = _classify_page_kind(page, t_blocks, image_rects)
@@ -1916,6 +1952,7 @@ def _extract_single_page_from_page(
         image_rects=image_rects,
         graphic_obstacles=graphic_obstacles,
         page_rgb_scale=page_rgb_scale,
+        border_segments=border_segments,
     )
 
     if not logical_blocks and page_kind == "SCAN":
@@ -2021,7 +2058,8 @@ def extract_pdf(
         # Gather page 1 top lines for Game Title & Document Type inference
         page1_texts: list[str] = []
         if total_pages >= 1:
-            p0_dict = doc[0].get_text("dict")
+            no_img_dict_flags = getattr(fitz, "TEXTFLAGS_DICT", 0) & ~getattr(fitz, "TEXT_PRESERVE_IMAGES", 0)
+            p0_dict = doc[0].get_text("dict", flags=no_img_dict_flags) if no_img_dict_flags else doc[0].get_text("dict")
             for blk in p0_dict.get("blocks", []):
                 if blk.get("type", 0) != 0:
                     continue
@@ -2246,7 +2284,7 @@ def extract_pdf(
 
     # 6. Write unlocked translation batches: batches/batch_001.tsv .. batch_NNN.tsv
     for old_batch in batches_dir.glob("batch_*.tsv"):
-        if not old_batch.stem.endswith("_vi"):
+        if not old_batch.name.endswith((".vi.tsv", "_vi.tsv")):
             old_batch.unlink(missing_ok=True)
 
     unlocked_rows = [r for r in unique_rows if not r["auto_locked"]]
