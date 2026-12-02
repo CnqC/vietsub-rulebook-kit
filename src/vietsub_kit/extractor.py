@@ -1734,6 +1734,7 @@ def _extract_page_logical_blocks(
                 "toc_structure": toc_struct,
                 "line_pitch_pt": line_pitch_pt,
                 "optical_font_size_pt": 0.0,
+                "_col_idx": grp["col_idx"],
                 "_raw_lines": lines,
             }
         )
@@ -2105,7 +2106,9 @@ def extract_pdf(
         raw_page_records: list[tuple[int, dict[str, Any]]] = []
 
         if processed_pages >= 6:
-            # Close main handle before parallel per-worker extraction to avoid unnecessary memory duplication
+            # Close main handle before launching parallel workers so memory isn't duplicated
+            doc.close()
+            doc = None
             max_workers = min(4, max(2, os.cpu_count() or 2), processed_pages)
             input_str = str(input_pdf)
             by_idx: dict[int, tuple[PageInfo, list[dict[str, Any]]]] = {}
@@ -2144,17 +2147,61 @@ def extract_pdf(
                 for blk in blocks_res:
                     raw_page_records.append((page_idx + 1, blk))
     finally:
-        doc.close()
+        if doc is not None:
+            doc.close()
 
-    # Track active section heading hierarchy across reading order and deduplicate strings (S0001..SNNNN)
+    # Track active section heading hierarchy in column-aware reading order per page
+    # (prevents a right-column heading from overwriting section_path for left-column blocks below it)
+    section_outline: list[str] = []
+    seen_sections: set[str] = set()
+    current_section = ""
+    records_by_page_for_sec: dict[int, list[dict[str, Any]]] = {}
+    for page_num, blk in raw_page_records:
+        records_by_page_for_sec.setdefault(page_num, []).append(blk)
+
+    for page_num in sorted(records_by_page_for_sec.keys()):
+        p_blks = records_by_page_for_sec[page_num]
+        # Partition page into vertical bands separated by full-width headings (col_idx == -1)
+        fw_heading_ys = sorted(
+            b["bbox"].y
+            for b in p_blks
+            if b["category"] == "HEADING" and b.get("_col_idx", 0) == -1
+        )
+
+        def _band_id(y_val: float) -> int:
+            bid = 0
+            for hy in fw_heading_ys:
+                if y_val >= hy - 1.5:
+                    bid += 1
+            return bid
+
+        ordered_for_sec = sorted(
+            p_blks,
+            key=lambda b: (
+                _band_id(b["bbox"].y),
+                b.get("_col_idx", 0),
+                round(b["bbox"].y, 1),
+                b["bbox"].x,
+            ),
+        )
+        for blk in ordered_for_sec:
+            if blk["category"] == "HEADING":
+                clean_heading = " ".join(_ICON_TOKEN_STRIP_RE.sub(" ", blk["text"]).split()).strip(" .:;-")
+                if 2 <= len(clean_heading) <= 68:
+                    current_section = clean_heading
+                    folded_sec = clean_heading.casefold()
+                    if folded_sec not in seen_sections:
+                        seen_sections.add(folded_sec)
+                        section_outline.append(clean_heading)
+            blk["section_path"] = current_section
+            blk.pop("_col_idx", None)
+
+    # Deduplicate strings (S0001..SNNNN) in deterministic page/block order
     dedup_key_to_str_id: dict[tuple[str, bool], str] = {}
     unique_rows: list[dict[str, Any]] = []
     all_records: list[TextBlockRecord] = []
     per_page_counter: Counter[int] = Counter()
-    section_outline: list[str] = []
-    seen_sections: set[str] = set()
     sample_intro_lines: list[str] = []
-    current_section = ""
 
     for page_num, blk in raw_page_records:
         per_page_counter[page_num] += 1
@@ -2162,21 +2209,12 @@ def extract_pdf(
         src_text = blk["text"]
         category = blk["category"]
 
-        if category == "HEADING":
-            clean_heading = " ".join(_ICON_TOKEN_STRIP_RE.sub(" ", src_text).split()).strip(" .:;-")
-            if 2 <= len(clean_heading) <= 68:
-                current_section = clean_heading
-                folded_sec = clean_heading.casefold()
-                if folded_sec not in seen_sections:
-                    seen_sections.add(folded_sec)
-                    section_outline.append(clean_heading)
-        elif page_num <= 2 and category == "BODY" and len(sample_intro_lines) < 12:
+        if page_num <= 2 and category == "BODY" and len(sample_intro_lines) < 12:
             clean_sample = " ".join(_ICON_TOKEN_STRIP_RE.sub(" ", src_text).split()).strip()
             if len(clean_sample) >= 20:
                 sample_intro_lines.append(clean_sample[:240])
 
-        section_path = current_section
-        blk["section_path"] = section_path
+        section_path = str(blk.get("section_path", ""))
 
         auto_locked, locked_val, _reason = classify_auto_locked_string(src_text, category, active_glossary)
         dedup_key = (src_text, auto_locked)

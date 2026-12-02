@@ -120,7 +120,6 @@ class FontRegistry:
                 candidate = self.fallback_dir / filename
             if candidate.exists():
                 self._paths[key] = candidate
-                self._fonts[key] = fitz.Font(fontfile=str(candidate))
 
     def select_key(self, block: TextBlockRecord, target_text: str) -> str:
         """Select weight/slant strictly within one unified font family across the entire rulebook."""
@@ -129,8 +128,8 @@ class FontRegistry:
         eff_bold = bool(block.is_bold or is_heavy_hint)
         eff_italic = bool(block.is_italic)
 
-        if self.font_family == "serif" and "serif_regular" in self._fonts:
-            if eff_italic and "serif_italic" in self._fonts:
+        if self.font_family == "serif" and "serif_regular" in self._paths:
+            if eff_italic and "serif_italic" in self._paths:
                 return "serif_italic"
             return "serif_regular"
 
@@ -144,6 +143,8 @@ class FontRegistry:
         return "sans_regular"
 
     def get_font(self, key: str) -> fitz.Font:
+        if key not in self._fonts and key in self._paths:
+            self._fonts[key] = fitz.Font(fontfile=str(self._paths[key]))
         return self._fonts[key]
 
     def get_path(self, key: str) -> Path:
@@ -803,13 +804,14 @@ def _render_toc_row(
 
     eff_y = block.bbox_pt.y + dy_pt
 
+    base_fs = block.optical_font_size_pt if block.optical_font_size_pt > 0.0 else block.font_size_pt
     chosen_scale = TOC_FIT_SCALES[-1]
-    chosen_fs = max(4.5, block.font_size_pt * user_font_scale * chosen_scale)
+    chosen_fs = max(4.5, base_fs * user_font_scale * chosen_scale)
     fitted = False
     chosen_geom: tuple[float, float, float, float, float, int, str] | None = None
 
     for scale in TOC_FIT_SCALES:
-        fs = max(4.5, block.font_size_pt * user_font_scale * scale)
+        fs = max(4.5, base_fs * user_font_scale * scale)
         w_prefix = float(font.text_length(prefix_out, fontsize=fs)) if prefix_out else 0.0
         w_label = float(font.text_length(label_vi, fontsize=fs)) if label_vi else 0.0
         w_page = float(font.text_length(page_out, fontsize=fs)) if page_out else 0.0

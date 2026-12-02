@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 import io
 import json
 import os
@@ -491,9 +492,9 @@ def _clean_single_page_to_pdf_bytes(
     page_blocks: list[TextBlockRecord],
 ) -> tuple[int, bytes]:
     """Thread-safe worker: opens its own fitz.Document handle, cleans 1 page, returns serialized 1-page PDF bytes."""
-    src_doc = fitz.open(input_pdf_str)
-    tmp_doc = fitz.open()
-    try:
+    with ExitStack() as stack:
+        src_doc = stack.enter_context(fitz.open(input_pdf_str))
+        tmp_doc = stack.enter_context(fitz.open())
         if src_doc.is_encrypted or src_doc.needs_pass:
             src_doc.authenticate("")
         src_idx = pno - 1
@@ -512,9 +513,6 @@ def _clean_single_page_to_pdf_bytes(
                 blocks=page_blocks,
             )
         return pno, tmp_doc.tobytes(deflate=True)
-    finally:
-        tmp_doc.close()
-        src_doc.close()
 
 
 def clean_pdf_pages(

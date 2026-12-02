@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 import hashlib
 import json
 import math
@@ -994,10 +995,10 @@ def _audit_workspace_page_task(
     write_artifacts: bool,
 ) -> tuple[int, dict[str, Any], dict[str, Any]]:
     """Thread-safe per-page visual QA worker owning isolated fitz.Document handles."""
-    orig_doc = fitz.open(input_pdf_str)
-    cleaned_doc = fitz.open(cleaned_pdf_str)
-    loc_doc = fitz.open(draft_pdf_str)
-    try:
+    with ExitStack() as stack:
+        orig_doc = stack.enter_context(fitz.open(input_pdf_str))
+        cleaned_doc = stack.enter_context(fitz.open(cleaned_pdf_str))
+        loc_doc = stack.enter_context(fitz.open(draft_pdf_str))
         if orig_doc.is_encrypted or orig_doc.needs_pass:
             orig_doc.authenticate("")
         loc_page = loc_doc[doc_idx]
@@ -1017,10 +1018,6 @@ def _audit_workspace_page_task(
             overrides_map=overrides_map,
             write_artifacts=write_artifacts,
         )
-    finally:
-        orig_doc.close()
-        cleaned_doc.close()
-        loc_doc.close()
 
 
 def _audit_loaded_page(
@@ -1349,10 +1346,10 @@ def verify_workspace_layout(
             total_warnings += tally["warnings"]
             total_issue_counts.update(tally["counts"])
     else:
-        orig_doc = fitz.open(input_pdf)
-        cleaned_doc = fitz.open(cleaned_pdf)
-        loc_doc = fitz.open(draft_pdf)
-        try:
+        with ExitStack() as stack:
+            orig_doc = stack.enter_context(fitz.open(input_pdf))
+            cleaned_doc = stack.enter_context(fitz.open(cleaned_pdf))
+            loc_doc = stack.enter_context(fitz.open(draft_pdf))
             if orig_doc.is_encrypted or orig_doc.needs_pass:
                 orig_doc.authenticate("")
             for doc_idx, pno in target_pairs:
@@ -1378,10 +1375,6 @@ def verify_workspace_layout(
                 total_errors += tally["errors"]
                 total_warnings += tally["warnings"]
                 total_issue_counts.update(tally["counts"])
-        finally:
-            orig_doc.close()
-            cleaned_doc.close()
-            loc_doc.close()
 
     ordered_pages = [updated_pages_by_no[k] for k in sorted(updated_pages_by_no.keys())]
     auto_pass_pages = [p["page_number"] for p in ordered_pages if p.get("status") == "AUTO_VISUAL_PASS"]

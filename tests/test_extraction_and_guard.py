@@ -352,10 +352,14 @@ def test_heuristic_card_name_without_glossary_scan_fallback_and_preview(tmp_path
 
     # Verify direct helper contracts & multiline unescaping in merge_batch_tsv
     multiline_vi = tmp_path / "batch_001_vi.tsv"
-    unlocked_lines = (ws_dir / "batches" / "batch_001.tsv").read_text(encoding="utf-8").splitlines()[1:]
+    raw_batch_lines = (ws_dir / "batches" / "batch_001.tsv").read_text(encoding="utf-8").splitlines()
+    batch_header = raw_batch_lines[0].split("\t")
+    src_col_idx = batch_header.index("source_text")
+    unlocked_lines = raw_batch_lines[1:]
     vi_rows = ["str_id\ttarget_vi"]
     for uline in unlocked_lines:
-        sid, _cat, src = uline.split("\t", 2)
+        cols = uline.split("\t", src_col_idx)
+        sid, src = cols[0], cols[src_col_idx]
         if "Silver Lake" in src or "2" in src:
             vi_rows.append(f"{sid}\tNhận 2 điểm thu hút\\nTrừ khi sở thú đã có bốn biểu tượng nước.")
         else:
