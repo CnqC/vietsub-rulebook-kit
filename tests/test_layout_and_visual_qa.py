@@ -129,10 +129,11 @@ def test_multiline_tabbed_toc_and_occluded_master_header_end_to_end(
         toc_x1s.append(rb["x"] + rb["width"])
     assert max(toc_x1s) - min(toc_x1s) <= 3.0
 
-    # Verify Serif heading kept serif font and cleared the author line above
+    # Verify single-family font engine keeps unified BeVietnamPro across heading & author and clears author line
     heading_blk = next(b for b in blocks if "RULE BOOK" in b.source_text)
     author_blk = next(b for b in blocks if "by Jason" in b.source_text)
-    assert rep_by_id[heading_blk.block_id]["font_key"] == "serif_regular"
+    assert rep_by_id[heading_blk.block_id]["font_key"] in {"sans_regular", "sans_bold"}
+    assert rep_by_id[author_blk.block_id]["font_key"] in {"sans_italic", "sans_regular"}
     author_y1 = rep_by_id[author_blk.block_id]["rendered_bbox"]["y"] + rep_by_id[author_blk.block_id]["rendered_bbox"]["height"]
     heading_y0 = rep_by_id[heading_blk.block_id]["rendered_bbox"]["y"]
     assert heading_y0 >= author_y1 - 0.5

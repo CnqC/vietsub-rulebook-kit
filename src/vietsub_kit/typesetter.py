@@ -77,24 +77,34 @@ def _parse_hex_rgb255(hex_str: str, fallback: tuple[int, int, int] = (0, 0, 0)) 
 
 
 class FontRegistry:
-    """Loads and caches bundled OFL Vietnamese-complete TTF fonts."""
+    """Loads and caches bundled OFL Vietnamese-complete TTF fonts (single-family default)."""
 
-    FONT_FILES = {
+    CORE_SINGLE_FAMILY_FILES = {
         "sans_regular": "BeVietnamPro-Regular.ttf",
         "sans_bold": "BeVietnamPro-Bold.ttf",
         "sans_italic": "BeVietnamPro-Italic.ttf",
+        "sans_bold_italic": "BeVietnamPro-BoldItalic.ttf",
+    }
+
+    OPTIONAL_FONT_FILES = {
         "serif_regular": "Lora-Regular.ttf",
         "serif_italic": "Lora-Italic.ttf",
         "display_bold": "Oswald-Bold.ttf",
     }
 
-    def __init__(self, fonts_dir: Path) -> None:
+    FONT_FILES = {
+        **CORE_SINGLE_FAMILY_FILES,
+        **OPTIONAL_FONT_FILES,
+    }
+
+    def __init__(self, fonts_dir: Path, font_family: str = "bevietnam") -> None:
         self.fonts_dir = Path(fonts_dir)
         self.fallback_dir = get_bundled_root() / "fonts"
+        self.font_family = (font_family or "bevietnam").strip().lower()
         self._paths: dict[str, Path] = {}
         self._fonts: dict[str, fitz.Font] = {}
 
-        for key, filename in self.FONT_FILES.items():
+        for key, filename in self.CORE_SINGLE_FAMILY_FILES.items():
             candidate = self.fonts_dir / filename
             if not candidate.exists():
                 candidate = self.fallback_dir / filename
@@ -103,33 +113,32 @@ class FontRegistry:
             self._paths[key] = candidate
             self._fonts[key] = fitz.Font(fontfile=str(candidate))
 
+        for key, filename in self.OPTIONAL_FONT_FILES.items():
+            candidate = self.fonts_dir / filename
+            if not candidate.exists():
+                candidate = self.fallback_dir / filename
+            if candidate.exists():
+                self._paths[key] = candidate
+                self._fonts[key] = fitz.Font(fontfile=str(candidate))
+
     def select_key(self, block: TextBlockRecord, target_text: str) -> str:
-        plain = ICON_TOKEN_RE.sub("", target_text)
-        letters = [ch for ch in plain if ch.isalpha()]
-        upper_ratio = (sum(1 for ch in letters if ch.isupper()) / len(letters)) if letters else 0.0
-        is_all_caps = len(letters) >= 3 and upper_ratio >= 0.78
+        """Select weight/slant strictly within one unified font family across the entire rulebook."""
+        fname_low = (block.font_name or "").lower()
+        is_heavy_hint = any(kw in fname_low for kw in ("black", "heavy", "demi", "semibold", "extrabold"))
+        eff_bold = bool(block.is_bold or is_heavy_hint)
+        eff_italic = bool(block.is_italic)
 
-        fname_low = block.font_name.lower()
-        cat_low = block.category.lower()
+        if self.font_family == "serif" and "serif_regular" in self._fonts:
+            if eff_italic and "serif_italic" in self._fonts:
+                return "serif_italic"
+            return "serif_regular"
 
-        is_condensed_hint = any(
-            kw in fname_low for kw in ("oswald", "condensed", "narrow", "bebas", "anton", "impact", "display")
-        )
-        is_heading_cat = cat_low in {"heading", "title", "banner", "header", "display", "section_header"}
-
-        if is_condensed_hint or (
-            is_all_caps
-            and not block.is_serif
-            and (is_heading_cat or block.font_size_pt >= 13.0 or block.is_bold)
-        ):
-            return "display_bold"
-
-        if block.is_serif:
-            return "serif_italic" if block.is_italic else "serif_regular"
-
-        if block.is_bold:
+        # Default v1.3 single-family engine: 100% Be Vietnam Pro across Regular / Bold / Italic / BoldItalic
+        if eff_bold and eff_italic:
+            return "sans_bold_italic"
+        if eff_bold:
             return "sans_bold"
-        if block.is_italic:
+        if eff_italic:
             return "sans_italic"
         return "sans_regular"
 
@@ -143,6 +152,84 @@ class FontRegistry:
         alias = f"VS_{key}"
         page.insert_font(fontname=alias, fontfile=str(self._paths[key]))
         return alias
+
+
+def _color_luminance(rgb255: tuple[int, int, int]) -> float:
+    return 0.299 * rgb255[0] + 0.587 * rgb255[1] + 0.114 * rgb255[2]
+
+
+def _compute_banner_vertical_center(
+    cleaned_page: fitz.Page | None,
+    bbox: BBoxPt,
+    color_hex: str,
+    font_size_pt: float,
+) -> tuple[float, float, float] | None:
+    """Detect the enclosing dark/colored ribbon bar behind a 1-line light heading on cleaned_page.
+
+    Returns (ribbon_y0, ribbon_y1, ribbon_center_y) in PDF points, or None if no bounded ribbon exists.
+    """
+    if cleaned_page is None:
+        return None
+    fg_rgb = _parse_hex_rgb255(color_hex, (26, 26, 26))
+    fg_lum = _color_luminance(fg_rgb)
+    if fg_lum < 185.0:
+        return None
+
+    pr = cleaned_page.rect
+    pad_y = max(16.0, min(28.0, font_size_pt * 1.8))
+    sx0 = max(float(pr.x0), bbox.x + 1.0)
+    sx1 = min(float(pr.x1), max(sx0 + 12.0, min(bbox.x1 - 1.0, bbox.x + 90.0)))
+    sy0 = max(float(pr.y0), bbox.y - pad_y)
+    sy1 = min(float(pr.y1), bbox.y1 + pad_y)
+    if sx1 - sx0 < 6.0 or sy1 - sy0 < font_size_pt * 1.2:
+        return None
+
+    scale = 2.0
+    clip = fitz.Rect(sx0, sy0, sx1, sy1)
+    try:
+        pix = cleaned_page.get_pixmap(matrix=fitz.Matrix(scale, scale), clip=clip, alpha=False)
+    except Exception:
+        return None
+    if pix.width < 4 or pix.height < 6:
+        return None
+
+    arr = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width, 3).astype(np.float32)
+    row_med = np.median(arr, axis=1)  # shape (H, 3)
+
+    # Sample reference ribbon color near vertical middle of the text bbox
+    mid_pt = bbox.y + bbox.height * 0.55
+    mid_row = int(round((mid_pt - sy0) * scale))
+    mid_row = max(1, min(pix.height - 2, mid_row))
+    band_lo = max(0, mid_row - 2)
+    band_hi = min(pix.height, mid_row + 3)
+    ref_rgb = np.median(row_med[band_lo:band_hi], axis=0)
+    ref_lum = float(0.299 * ref_rgb[0] + 0.587 * ref_rgb[1] + 0.114 * ref_rgb[2])
+
+    # Must actually sit on a darker ribbon bar contrasting with the light heading text
+    if ref_lum > 165.0 or (fg_lum - ref_lum) < 55.0:
+        return None
+
+    row_dist = np.linalg.norm(row_med - ref_rgb.reshape(1, 3), axis=1)
+    tol = 28.0
+
+    top_row = mid_row
+    while top_row > 0 and row_dist[top_row - 1] <= tol:
+        top_row -= 1
+
+    bot_row = mid_row
+    while bot_row < pix.height - 1 and row_dist[bot_row + 1] <= tol:
+        bot_row += 1
+
+    # Require at least one clear top & bottom boundary inside our search window so full dark pages aren't misread as ribbons
+    if top_row == 0 and bot_row == pix.height - 1:
+        return None
+
+    ribbon_y0 = sy0 + (top_row / scale)
+    ribbon_y1 = sy0 + ((bot_row + 1) / scale)
+    ribbon_h = ribbon_y1 - ribbon_y0
+    if not (font_size_pt * 1.15 <= ribbon_h <= max(46.0, font_size_pt * 3.4)):
+        return None
+    return (ribbon_y0, ribbon_y1, (ribbon_y0 + ribbon_y1) * 0.5)
 
 
 def _resolve_icon_asset_path(ws_dir: Path, icon_ref: InlineIconRef) -> Path | None:
@@ -832,6 +919,7 @@ def _render_single_block(
     body_cols: list[tuple[float, float]] | None = None,
     graphic_obstacles: list[BBoxPt] | None = None,
     border_segments: list[BBoxPt] | None = None,
+    cleaned_page: fitz.Page | None = None,
 ) -> dict[str, Any]:
     dx_pt = float(override.get("dx_pt", 0.0))
     dy_pt = float(override.get("dy_pt", 0.0))
@@ -1039,7 +1127,29 @@ def _render_single_block(
         morph = (fitz.Point(stage_cx, stage_cy), rot_mat)
     else:
         local_left = eff_x
-        if len(chosen_lines) == 1 and align == "center" and eff_h > chosen_fs * 1.4 and not diacritic_clearance_applied:
+        banner_span = (
+            _compute_banner_vertical_center(
+                cleaned_page=cleaned_page,
+                bbox=BBoxPt(x=eff_x, y=eff_y, width=eff_w, height=eff_h),
+                color_hex=block.color_hex,
+                font_size_pt=chosen_fs,
+            )
+            if (
+                len(chosen_lines) == 1
+                and abs(dy_pt) < 0.01
+                and not diacritic_clearance_applied
+            )
+            else None
+        )
+        if banner_span is not None:
+            ribbon_y0, ribbon_y1, ribbon_cy = banner_span
+            # Give slight downward headroom for stacked uppercase Vietnamese diacritics (Ổ, Á, Ắ, Ể...)
+            dia_bias = chosen_fs * 0.05 if has_vietnamese_diacritic(target_text) else 0.0
+            centered_top = ribbon_cy - chosen_h * 0.5 + dia_bias
+            min_top = ribbon_y0 + max(1.0, chosen_fs * 0.10)
+            max_top = max(min_top, ribbon_y1 - chosen_h - 0.8)
+            local_top = max(min_top, min(max_top, centered_top))
+        elif len(chosen_lines) == 1 and align == "center" and eff_h > chosen_fs * 1.4 and not diacritic_clearance_applied:
             local_top = eff_y + max(0.0, (eff_h - chosen_h) * 0.5)
         else:
             local_top = eff_y
@@ -1445,6 +1555,7 @@ def render_localized_pages(
                     body_cols=body_cols,
                     graphic_obstacles=pinfo.graphic_obstacles,
                     border_segments=pinfo.border_segments,
+                    cleaned_page=cleaned_page,
                 )
                 block_reports.append(rep)
                 total_blocks_rendered += 1

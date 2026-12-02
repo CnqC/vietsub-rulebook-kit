@@ -76,8 +76,8 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
     required_fonts = [
         "BeVietnamPro-Regular.ttf",
         "BeVietnamPro-Bold.ttf",
-        "Lora-Regular.ttf",
-        "Oswald-Bold.ttf",
+        "BeVietnamPro-Italic.ttf",
+        "BeVietnamPro-BoldItalic.ttf",
     ]
     missing_fonts = [f for f in required_fonts if not (fonts_dir / f).exists()]
 
@@ -92,8 +92,10 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
     sample_vi = "Kiểm định dấu tiếng Việt: ă â đ ê ô ơ ư ậ ệ ể ữ ắ ỗ Đ"
     diacritic_ok = False
     if not missing_fonts:
-        font = fitz.Font(fontfile=str(fonts_dir / "BeVietnamPro-Regular.ttf"))
-        diacritic_ok = font.text_length(sample_vi, fontsize=11) > 40
+        diacritic_ok = all(
+            fitz.Font(fontfile=str(fonts_dir / fname)).text_length(sample_vi, fontsize=11) > 40
+            for fname in required_fonts
+        )
 
     glossary_count = len(list(glossaries_dir.glob("*.json"))) if glossaries_dir.exists() else 0
     cleaned_old = cleanup_stale_workspaces(max_age_days=14)
@@ -107,6 +109,7 @@ def cmd_doctor(_args: argparse.Namespace) -> int:
             "bundled_root": str(root),
             "pymupdf_version": getattr(fitz, "__version__", "installed"),
             "fonts_ok": not missing_fonts,
+            "single_family_fonts": required_fonts,
             "missing_fonts": missing_fonts,
             "vietnamese_diacritics_ok": diacritic_ok,
             "bundled_glossaries_count": glossary_count,
